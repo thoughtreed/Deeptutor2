@@ -1,0 +1,80 @@
+# ============================================================================
+# DeepTutor on NAS —— 可直接被 Synology Container Manager「项目」、QNAP、或 SSH 下的
+# `docker compose up -d` 使用。
+#
+# 这个文件替代上游的 docker-compose.ghcr.yml，四处关键改动都有依据（详见 docs/06）：
+#
+#   1. 只把 3782（Web 前端）发布到局域网；8001（后端 API）只绑 127.0.0.1。
+#      上游 docs-for-dev/CONTAINERIZATION.md 明确要求"后端 API 只给前端代理访问"，
+#      因为后端本身不做鉴权，直连 8001 可以绕过登录。
+#
+#   2. PUID / PGID 必须改成 NAS 上 ./appdata 的属主。
+#      镜像把 backend/frontend 降权到非 root 用户（uid 默认 1000），
+#      并在启动时把该用户 remap 成 PUID/PGID；PUID=0 会被入口脚本拒绝。
+#
+#   3. 数据落在 NAS 本地卷，不要放在 SMB/NFS 共享上。容器内有 SQLite 与向量索引，
+#      网络文件系统的锁语义不可靠，会随机出现索引损坏。
+#
+#   4. 固定版本号（1.7.5）而不是 :latest。NAS 升级不如 PC 方便，需要能回滚。
+#
+# 用法：
+#   mkdir -p /volume1/docker/deeptutor/appdata /volume1/docker/deeptutor/workspace
+#   # 把下面 PUID/PGID 改成 `id 你的用户` 的结果，然后
+#   docker compose up -d
+# ============================================================================
+
+services:
+  deeptutor:
+    image: ghcr.io/hkuds/deeptutor:1.7.5
+    container_name: deeptutor
+    restart: unless-stopped
+
+    ports:
+      # Web 前端：手机与浏览器都连这个端口
+      - "3782:3782"
+      # 后端 API：只给 NAS 本机（反代、curl 排查用），绝不发布到局域网
+      - "127.0.0.1:8001:8001"
+
+    volumes:
+      # 设置、账号、对话、知识库、记忆、日志全在这里（含 data/system 的鉴权密钥与 token）
+      - ./appdata:/app/data
+      # 可选：Agent 可读写的内容工作区，与私有数据物理隔离
+      - ./workspace:/workspace
+
+    environment:
+      # ⚠️ 改成 NAS 上 appdata 目录的属主，例如 `id 你的用户名` 输出 uid=1026 gid=100
+      PUID: "1000"
+      PGID: "1000"
+      TZ: Asia/Shanghai
+      DEEPTUTOR_WORKSPACE_ROOT: /workspace
+      DEEPTUTOR_WORKSPACE_ALLOWED_ROOTS: /workspace
+      # 可选能力：首次启动会联网安装，ARM NAS 上会明显变慢；不需要就别开
+      # DEEPTUTOR_EXTRAS: "math-animator,partners"
+      # DEEPTUTOR_APT_PACKAGES: "ffmpeg"
+
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8001/health/ready"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      # 首次启动要初始化目录与配置，给足时间，避免被判定 unhealthy
+      start_period: 180s
+
+    stop_grace_period: 30s
+
+# 说明：本文件不包含 redis 侧车。它只在把 system.json 的 backend_workers 调到 >1
+# 时才需要（多进程轮次协调）。单进程默认无需，能省一块内存。
+# 需要时加回来：
+#
+#  redis:
+#    image: redis:7.4-alpine
+#    container_name: deeptutor-redis
+#    restart: unless-stopped
+#    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+#    volumes:
+#      - ./appdata/redis:/data
+#    healthcheck:
+#      test: ["CMD", "redis-cli", "ping"]
+#      interval: 5s
+#      timeout: 3s
+#      retries: 10

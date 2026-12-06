@@ -1,0 +1,83 @@
+# 把这个文件复制到仓库的 .github/workflows/build-single-apk.yml
+# 作用：在 GitHub 的 ubuntu runner 上产出「单 APK」——App + 内置 Debian 运行时。
+#
+# 为什么必须用 CI：需要 arm64 的 Debian 容器来构建 rootfs，需要 termux-packages
+# 的镜像来编译 proot / termux-exec，还需要 Android SDK。这些在手机和 Windows 上都不方便。
+name: build-single-apk
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["single-apk-*"]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 准备 QEMU（跑 arm64 容器）
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+
+      - name: 构建 rootfs（arm64 Debian + deeptutor）
+        run: |
+          mkdir -p out
+          docker run --rm \
+            -v "$PWD/out:/out" \
+            -v "$PWD/deploy/single-apk:/work:ro" \
+            -e OUT=/out \
+            -e DEEPTUTOR_EXTRAS="${DEEPTUTOR_EXTRAS:-server,providers,web}" \
+            arm64v8/debian:bookworm \
+            bash /work/build-rootfs-inner.sh
+          ls -lh out/
+          cat out/rootfs.sha256
+
+      - name: 获取 proot / termux-exec（方案 A：自带预编译产物）
+        if: ${{ vars.PROOT_BIN_URL != '' }}
+        run: |
+          curl -fsSL -o /tmp/proot "${{ vars.PROOT_BIN_URL }}"
+          curl -fsSL -o /tmp/libtermuxexec.so "${{ vars.TERMUX_EXEC_LIB_URL }}"
+          chmod +x /tmp/proot
+          PROOT_BIN=/tmp/proot TERMUX_EXEC_LIB=/tmp/libtermuxexec.so \
+            bash deploy/single-apk/fetch-binaries.sh
+
+      - name: 获取 proot / termux-exec（方案 B：termux-packages 现场编译，慢）
+        if: ${{ vars.PROOT_BIN_URL == '' }}
+        run: bash deploy/single-apk/fetch-binaries.sh
+
+      - name: 放置 assets
+        run: |
+          mkdir -p app/src/main/assets
+          cp out/rootfs.tar.gz app/src/main/assets/
+          cp out/rootfs.sha256 app/src/main/assets/
+          ls -lh app/src/main/assets/
+
+      - name: 安装 JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: 安装 Android SDK 组件
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0"
+
+      - name: 构建 APK
+        env:
+          ANDROID_SDK_ROOT: ${{ env.ANDROID_HOME }}
+        run: |
+          chmod +x deploy/single-apk/build-apk-linux.sh
+          bash deploy/single-apk/build-apk-linux.sh "${{ vars.APP_VERSION_NAME || '1.1.0' }}" "${{ vars.APP_VERSION_CODE || '4' }}"
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: DeepTutor-Mobile-single-apk
+          path: |
+            dist/*.apk
+            out/rootfs.sha256
+          retention-days: 14

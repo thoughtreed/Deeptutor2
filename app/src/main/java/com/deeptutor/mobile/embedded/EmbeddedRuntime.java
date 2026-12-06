@@ -1,0 +1,352 @@
+package com.deeptutor.mobile.embedded;
+
+import android.content.Context;
+import android.content.res.AssetManager;
+import android.util.Log;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.zip.GZIPInputStream;
+
+/**
+ * 内置运行时（方案 B）：把 Debian 根文件系统与 proot 一起塞进 APK，在手机本机跑 DeepTutor。
+ *
+ * 分工：
+ *   assets/rootfs.tar.gz       Debian arm64 + python3 + node22 + deeptutor（由 CI 生成）
+ *   assets/rootfs.sha256       校验和（可选，存在就校验）
+ *   jniLibs/arm64-v8a/libproot.so         proot 可执行体（借 nativeLibraryDir 拿到 exec 权限）
+ *   jniLibs/arm64-v8a/libtermuxexec.so    exec 拦截器（让 app 私有目录里的 ELF 能通过 linker 执行）
+ *
+ * ⚠️ 本类属于「方案 B 骨架」，**尚未在真机上验证**。所有入口都有异常兜底，
+ *    失败时只返回错误文本，不会影响「连接远程服务」的正常使用。
+ */
+public final class EmbeddedRuntime {
+
+    private static final String TAG = "DeepTutorEmbedded";
+
+    public static final String ASSET_ROOTFS = "rootfs.tar.gz";
+    public static final String ASSET_SHA256 = "rootfs.sha256";
+    private static final String READY_URL = "http://127.0.0.1:3782/";
+    private static final long READY_TIMEOUT_MS = 240_000L;
+
+    public interface Callback {
+        void onLog(String line, float progress);
+        void onReady();
+        void onError(String message);
+    }
+
+    private static Context appContext;
+    private static Process process;
+    private static final AtomicBoolean starting = new AtomicBoolean(false);
+
+    private EmbeddedRuntime() {
+    }
+
+    public static void attach(Context context) {
+        appContext = context.getApplicationContext();
+    }
+
+    // ------------------------------------------------------------- 状态查询
+
+    /** APK 里是否带运行时（CI 构建的包才有）。 */
+    public static boolean hasBundledRuntime() {
+        try (InputStream in = assets().open(ASSET_ROOTFS)) {
+            return in != null;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    public static boolean isExtracted() {
+        return new File(rootfsDir(), "opt/deeptutor/start.sh").isFile()
+                && installMarker().isFile();
+    }
+
+    public static boolean isRunning() {
+        Process p = process;
+        return p != null && p.isAlive();
+    }
+
+    public static File rootfsDir() {
+        return new File(appContext.getFilesDir(), "rootfs");
+    }
+
+    public static File logFile() {
+        File dir = new File(appContext.getFilesDir(), "logs");
+        //noinspection ResultOfMethodCallIgnored
+        dir.mkdirs();
+        return new File(dir, "embedded.log");
+    }
+
+    private static File installMarker() {
+        return new File(appContext.getFilesDir(), ".rootfs-ok");
+    }
+
+    private static AssetManager assets() {
+        return appContext.getAssets();
+    }
+
+    // --------------------------------------------------------------- 解压安装
+
+    /**
+     * 解压内置 rootfs（阻塞，请在后台线程调用）。已解压则直接返回。
+     */
+    public static void install(Callback cb) {
+        try {
+            if (isExtracted()) {
+                cb.onLog("运行时已解压，跳过", 1f);
+                return;
+            }
+            if (!hasBundledRuntime()) {
+                cb.onError("当前安装包未内置运行时（需要用 CI 构建的单 APK 版本）");
+                return;
+            }
+            File dest = rootfsDir();
+            if (!dest.exists() && !dest.mkdirs()) {
+                cb.onError("无法创建目录：" + dest);
+                return;
+            }
+            File tmp = new File(appContext.getFilesDir(), "tmp");
+            //noinspection ResultOfMethodCallIgnored
+            tmp.mkdirs();
+
+            long assetSize = assetLength(ASSET_ROOTFS);
+            cb.onLog("开始解压运行时（约 " + (assetSize / 1024 / 1024) + " MB 压缩，解压后数 GB）", 0f);
+
+            String expectedSha = readAssetText(ASSET_SHA256);
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            try (InputStream raw = new java.security.DigestInputStream(assets().open(ASSET_ROOTFS), digest);
+                 InputStream gz = new GZIPInputStream(raw, 1 << 16)) {
+                TarGz.extract(gz, dest, assetSize * 3L, (done, total, name) -> {
+                    if (total > 0) {
+                        cb.onLog(name, Math.min(0.98f, (float) done / (float) total));
+                    }
+                });
+            }
+            if (expectedSha != null && !expectedSha.trim().isEmpty()) {
+                String actual = toHex(digest.digest());
+                if (!actual.equalsIgnoreCase(expectedSha.trim())) {
+                    // 校验不过就不留半成品，避免带着损坏的 rootfs 去启动
+                    deleteTree(dest);
+                    cb.onError("运行时校验和不匹配（安装包可能损坏）。期望 "
+                            + expectedSha.trim() + "，实际 " + actual);
+                    return;
+                }
+                cb.onLog("校验和 OK", 0.99f);
+            }
+            try (FileOutputStream fos = new FileOutputStream(installMarker())) {
+                fos.write(("ok " + System.currentTimeMillis()).getBytes(StandardCharsets.UTF_8));
+            }
+            cb.onLog("解压完成", 1f);
+        } catch (Throwable t) {
+            Log.w(TAG, "install failed", t);
+            cb.onError("解压失败：" + t);
+        }
+    }
+
+    // ------------------------------------------------------------------ 启动
+
+    /** 启动 proot + DeepTutor（阻塞，请在后台线程调用）。 */
+    public static void start(Callback cb) {
+        if (!starting.compareAndSet(false, true)) {
+            cb.onError("已在启动中");
+            return;
+        }
+        try {
+            if (isRunning()) {
+                cb.onLog("已在运行", 1f);
+                cb.onReady();
+                return;
+            }
+            if (!isExtracted()) {
+                cb.onError("运行时尚未解压，请先点「初始化运行时」");
+                return;
+            }
+            String nativeDir = appContext.getApplicationInfo().nativeLibraryDir;
+            File proot = new File(nativeDir, "libproot.so");
+            if (!proot.isFile()) {
+                cb.onError("APK 内缺少 proot 可执行体（libproot.so）");
+                return;
+            }
+            File shim = new File(nativeDir, "libtermuxexec.so");
+            File tmp = new File(appContext.getFilesDir(), "tmp");
+            File rootfs = rootfsDir();
+            File loader = new File(appContext.getFilesDir(), "proot/loader");
+
+            List<String> cmd = new ArrayList<>();
+            cmd.add(proot.getAbsolutePath());
+            cmd.add("--kill-on-exit");
+            cmd.add("--link2symlink");
+            cmd.add("-0");                                  // 伪装成 root
+            cmd.add("-r");
+            cmd.add(rootfs.getAbsolutePath());
+            cmd.add("-w");
+            cmd.add("/root");
+            for (String bind : new String[]{"/dev", "/proc", "/sys"}) {
+                cmd.add("-b");
+                cmd.add(bind);
+            }
+            cmd.add("-b");
+            cmd.add(tmp.getAbsolutePath() + ":/tmp");
+            cmd.add("/usr/bin/env");
+            cmd.add("HOME=/root");
+            cmd.add("PATH=/opt/node/bin:/opt/deeptutor/bin:/usr/local/bin:/usr/bin:/bin");
+            cmd.add("LANG=C.UTF-8");
+            cmd.add("TERM=xterm-256color");
+            cmd.add("/bin/bash");
+            cmd.add("/opt/deeptutor/start.sh");
+
+            ProcessBuilder pb = new ProcessBuilder(cmd);
+            pb.redirectErrorStream(true);
+            pb.directory(appContext.getFilesDir());
+            pb.environment().put("TMPDIR", tmp.getAbsolutePath());
+            pb.environment().put("PROOT_TMP_DIR", tmp.getAbsolutePath());
+            pb.environment().put("PROOT_NO_SECCOMP", "1");     // 部分机型 seccomp 会挡 ptrace
+            if (loader.isFile()) {
+                pb.environment().put("PROOT_LOADER", loader.getAbsolutePath());
+            }
+            if (shim.isFile()) {
+                pb.environment().put("LD_PRELOAD", shim.getAbsolutePath());
+            }
+
+            cb.onLog("启动：" + String.join(" ", cmd), 0f);
+            process = pb.start();
+            pumpLog(process, cb);
+            cb.onLog("进程已启动，等待 127.0.0.1:3782 就绪…", 0.6f);
+
+            long deadline = System.currentTimeMillis() + READY_TIMEOUT_MS;
+            while (System.currentTimeMillis() < deadline) {
+                if (!process.isAlive()) {
+                    cb.onError("进程提前退出（退出码 " + process.exitValue() + "），详见日志：" + logFile().getAbsolutePath());
+                    return;
+                }
+                if (probeOnce()) {
+                    cb.onLog("服务已就绪", 1f);
+                    cb.onReady();
+                    return;
+                }
+                Thread.sleep(1500L);
+            }
+            cb.onError("等待就绪超时。进程仍在运行，但 3782 没起来，请查看日志");
+        } catch (Throwable t) {
+            Log.w(TAG, "start failed", t);
+            cb.onError("启动失败：" + t);
+        } finally {
+            starting.set(false);
+        }
+    }
+
+    /** 停止内置服务。 */
+    public static void stop() {
+        Process p = process;
+        process = null;
+        if (p != null) {
+            try {
+                p.destroy();
+                if (!p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) {
+                    p.destroyForcibly();
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "stop failed", t);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ 内部
+
+    private static void pumpLog(Process p, Callback cb) {
+        Thread t = new Thread(() -> {
+            try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8));
+                 OutputStreamWriter log = new OutputStreamWriter(
+                         new FileOutputStream(logFile(), true), StandardCharsets.UTF_8)) {
+                String line;
+                int n = 0;
+                while ((line = reader.readLine()) != null) {
+                    log.write(line);
+                    log.write('\n');
+                    if (++n % 20 == 0) log.flush();
+                    if (n <= 400) cb.onLog(line, -1f);
+                }
+                log.flush();
+            } catch (Throwable ignored) {
+            }
+        }, "embedded-log");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private static boolean probeOnce() {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(READY_URL).openConnection();
+            conn.setConnectTimeout(2000);
+            conn.setReadTimeout(3000);
+            conn.setRequestMethod("GET");
+            int code = conn.getResponseCode();
+            return code >= 200 && code < 400;
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static long assetLength(String name) {
+        try (InputStream in = assets().open(name)) {
+            return in.available();
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    private static String readAssetText(String name) {
+        try (InputStream in = assets().open(name)) {
+            byte[] buf = new byte[256];
+            int n = in.read(buf);
+            return n > 0 ? new String(buf, 0, n, StandardCharsets.UTF_8) : null;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 供 Service/Activity 共享的启动入口：解压 + 启动。 */
+    public static void ensureInstalledAndStart(Callback cb) {
+        install(new Callback() {
+            @Override public void onLog(String line, float progress) { cb.onLog(line, progress); }
+            @Override public void onError(String message) { cb.onError(message); }
+            @Override public void onReady() { start(cb); }
+        });
+    }
+
+    private static String toHex(byte[] bytes) {
+        StringBuilder sb = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) {
+            sb.append(Character.forDigit((b >> 4) & 0xF, 16));
+            sb.append(Character.forDigit(b & 0xF, 16));
+        }
+        return sb.toString();
+    }
+
+    private static void deleteTree(File file) {
+        File[] children = file.listFiles();
+        if (children != null) {
+            for (File child : children) deleteTree(child);
+        }
+        //noinspection ResultOfMethodCallIgnored
+        file.delete();
+    }
+}

@@ -1,0 +1,7 @@
+﻿# 保证 CI（Linux）拿到的 shell 脚本是 LF：CRLF 会让 bash 报 "bad interpreter"
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.png binary
+*.jks binary
+*.apk binary

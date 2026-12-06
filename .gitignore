@@ -1,0 +1,8 @@
+﻿build/
+build-linux/
+dist/
+keystore/
+__pycache__/
+*.pyc
+*.idsig
+.local/

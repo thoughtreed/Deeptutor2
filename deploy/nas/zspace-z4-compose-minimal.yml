@@ -1,0 +1,28 @@
+# ============================================================================
+# DeepTutor on 极空间 Z4 —— 最小可用版本（兜底）
+#
+# 什么时候用这个文件：
+#   * 上一条 zspace-z4-compose.yml 在 ZOS 里报"YAML 解析失败 / 不支持的字段"；
+#   * 你的 ZOS 版本较老，Docker 里只有"容器"没有"Compose 项目"，那就用
+#     容器界面手动映射，参数与下面一致。
+#
+# 它只保留 compose 规范的“灵魂字段”，任何 compose 实现都认。
+# 代价：没有健康检查，启动完成与否只能看日志。
+# ============================================================================
+
+services:
+  deeptutor:
+    image: ghcr.io/hkuds/deeptutor:1.7.5
+    container_name: deeptutor
+    restart: unless-stopped
+    ports:
+      - "3782:3782"
+    volumes:
+      - /sata1/deeptutor/appdata:/app/data
+      - /sata1/deeptutor/workspace:/workspace
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      TZ: Asia/Shanghai
+      DEEPTUTOR_WORKSPACE_ROOT: /workspace
+      DEEPTUTOR_WORKSPACE_ALLOWED_ROOTS: /workspace
