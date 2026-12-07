@@ -432,6 +432,16 @@ public class MainActivity extends Activity implements View.OnClickListener {
 
     private String describeError(int code, String description, Uri url) {
         String target = url == null ? String.valueOf(baseUrl) : url.toString();
+        // 指向手机本机 3782：这是「内置运行时」的场景，不要给"电脑上 deeptutor start"那种误导提示
+        if (url != null && ServerProfile.isLoopback(target)) {
+            StringBuilder sb = new StringBuilder();
+            sb.append("本机内置服务没有在运行。\n\n");
+            sb.append("请回到连接向导底部 →「内置运行时」→ 先点「初始化运行时」，")
+              .append("再点「启动内置服务」，等状态变绿后再连接。\n\n");
+            sb.append("如果那个卡片提示“当前安装包未内置运行时”，说明安装的是 0.2 MB 的瘦客户端版本，")
+              .append("需要换成 309 MB 的单 APK。");
+            return sb.toString();
+        }
         String reason;
         switch (code) {
             case WebViewClient.ERROR_HOST_LOOKUP:
