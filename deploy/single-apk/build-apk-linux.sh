@@ -28,8 +28,15 @@ die() { printf '\033[31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
 
 [ -n "$SDK" ] || die "请设置 ANDROID_SDK_ROOT"
 
-BT="$(find "$SDK/build-tools" -maxdepth 1 -type d -name '3*' 2>/dev/null | sort -V | tail -1)"
-PLAT="$(find "$SDK/platforms" -maxdepth 1 -type d -name 'android-*' 2>/dev/null | sort -V | tail -1)"
+# 固定用 34 这套工具链：CI runner 自带的 SDK 里可能还有 preview 平台（如 android-37 标为 DEV），
+# 若取"最高版本"会把 APK 的 compileSdk 漂到 preview 上，构建结果不可复现。
+pick() {
+  local dir="$1" prefer="$2" pattern="$3"
+  if [ -d "$SDK/$dir/$prefer" ]; then echo "$SDK/$dir/$prefer"; return; fi
+  find "$SDK/$dir" -maxdepth 1 -type d -name "$pattern" 2>/dev/null | sort -V | tail -1
+}
+BT="$(pick build-tools 34.0.0 '3*')"
+PLAT="$(pick platforms android-34 'android-*')"
 [ -n "$BT" ] || die "找不到 build-tools"
 [ -n "$PLAT" ] || die "找不到 platforms/android-*"
 ANDROID_JAR="$PLAT/android.jar"
