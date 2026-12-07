@@ -1,34 +1,50 @@
-"""在本机（Windows）取 Termux 的 proot / loader / termux-exec，放进 jniLibs。
+"""取 Termux 的 proot / loader / termux-exec / libtalloc / libandroid-shmem → jniLibs。
 
-用途：让「快迭代 APK」不必每次走 300 MB 的 assets 通道——只要换壳和 proot 二进制，
-手机上已有的 rootfs 解压结果可以继续用。
-
-产物：
-  app/src/main/jniLibs/arm64-v8a/libproot.so
-  app/src/main/jniLibs/arm64-v8a/libprootloader.so
-  app/src/main/jniLibs/arm64-v8a/libtermuxexec.so
+关键：libproot.so 是动态链接的，DT_NEEDED 里要 `libtalloc.so.2` 和
+`libandroid-shmem.so`。Android 只保证把 `lib*.so` 解到 nativeLibraryDir，
+所以：
+  * libtalloc.so.2 以 `libtalloc.so` 的名字打包（确保被解压）
+  * 运行时再建软链 libtalloc.so.2 -> nativeLibraryDir/libtalloc.so，并设 LD_LIBRARY_PATH
 """
 import io
 import os
-import sys
+import re
 import tarfile
 import urllib.request
 
 REPO = "https://packages.termux.dev/apt/termux-main"
-DEBS = {
-    "proot": "pool/main/p/proot/proot_5.1.107.104_aarch64.deb",
-    "termux-exec": "pool/main/t/termux-exec/termux-exec_1%3A2.5.0-1_aarch64.deb",
-}
+INDEX_URL = f"{REPO}/dists/stable/main/binary-aarch64/Packages"
 PROXY = "http://127.0.0.1:7897"
 DEST = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                     "app", "src", "main", "jniLibs", "arm64-v8a")
 
+# 目标：jniLibs 里的文件名 -> (包名, deb 内路径后缀)
+WANTED = {
+    "libproot.so":         ("proot",            "/bin/proot"),
+    "libprootloader.so":   ("proot",            "/libexec/proot/loader"),
+    "libtermuxexec.so":    ("termux-exec",      "/lib/libtermux-exec-ld-preload.so"),
+    "libtalloc.so":        ("libtalloc",        "/lib/libtalloc.so.2"),
+    "libandroid-shmem.so": ("libandroid-shmem", "/lib/libandroid-shmem.so"),
+}
 
-def fetch(url):
+
+def http(url):
     op = urllib.request.build_opener(
         urllib.request.ProxyHandler({"http": PROXY, "https": PROXY})
     )
     return op.open(urllib.request.Request(url, headers={"User-Agent": "dsh"}), timeout=180).read()
+
+
+def package_paths():
+    """解析 Packages 索引，返回 {包名: deb 相对路径}。"""
+    text = http(INDEX_URL).decode("utf-8", "replace")
+    out = {}
+    for block in text.split("\n\n"):
+        name = re.search(r"^Package:\s*(\S+)", block, re.M)
+        fn = re.search(r"^Filename:\s*(\S+)", block, re.M)
+        if name and fn:
+            out.setdefault(name.group(1), fn.group(1))
+    return out
 
 
 def ar_members(data):
@@ -42,48 +58,54 @@ def ar_members(data):
         pos += 60 + size + (size % 2)
 
 
-def data_tar(deb_bytes):
-    for name, body in ar_members(deb_bytes):
+def data_tar(deb):
+    for name, body in ar_members(deb):
         if name.startswith("data.tar"):
             mode = "r:xz" if name.endswith(".xz") else "r:gz"
             return tarfile.open(fileobj=io.BytesIO(body), mode=mode)
-    raise RuntimeError("没有 data.tar")
+    raise RuntimeError("deb 里没有 data.tar")
 
 
-def extract_member(tar, suffix, out_path):
-    """按路径后缀取出第一个普通文件（deb 里的路径形如 ./data/data/com.termux/files/usr/...）。"""
-    for m in tar.getmembers():
-        if m.name.endswith(suffix) and m.isfile():
-            src = tar.extractfile(m).read()
-            with open(out_path, "wb") as f:
-                f.write(src)
-            return len(src), m.name
-    return None, None
+def take(tar, suffix, out_path):
+    """先精确匹配路径后缀；找不到再按 basename 前缀匹配。
+
+    Debian/Termux 惯例是 libfoo.so.2 做软链、真实文件叫 libfoo.so.2.5.0，
+    所以只精确匹配会漏。
+    """
+    members = [m for m in tar.getmembers() if m.isfile()]
+    hit = next((m for m in members if m.name.endswith(suffix)), None)
+    if hit is None:
+        base = os.path.basename(suffix)
+        hit = next((m for m in members
+                    if os.path.basename(m.name).startswith(base + ".")), None)
+    if hit is None:
+        return None, None
+    with open(out_path, "wb") as f:
+        f.write(tar.extractfile(hit).read())
+    return os.path.getsize(out_path), hit.name
 
 
 def main():
     os.makedirs(DEST, exist_ok=True)
+    paths = package_paths()
+    cache = {}
 
-    print("下载 proot…")
-    tar = data_tar(fetch(f"{REPO}/{DEBS['proot']}"))
-    size, name = extract_member(tar, "bin/proot", os.path.join(DEST, "libproot.so"))
-    print(f"  libproot.so <- {name} ({size} B)")
-    size, name = extract_member(tar, "proot/loader", os.path.join(DEST, "libprootloader.so"))
-    print(f"  libprootloader.so <- {name} ({size} B)")
+    for target, (pkg, suffix) in WANTED.items():
+        if pkg not in paths:
+            print(f"!! 索引里找不到包 {pkg}")
+            continue
+        if pkg not in cache:
+            print(f"下载 {pkg} …")
+            cache[pkg] = data_tar(http(f"{REPO}/{paths[pkg]}"))
+        size, member = take(cache[pkg], suffix, os.path.join(DEST, target))
+        if size:
+            print(f"  {target:<22} <- {member}  ({size} B)")
+        else:
+            print(f"  {target:<22} !! 包里没找到 {suffix}")
 
-    print("下载 termux-exec…")
-    tar2 = data_tar(fetch(f"{REPO}/{DEBS['termux-exec']}"))
-    size, name = extract_member(tar2, "libtermux-exec-ld-preload.so",
-                               os.path.join(DEST, "libtermuxexec.so"))
-    if size:
-        print(f"  libtermuxexec.so <- {name} ({size} B)")
-    else:
-        print("  未取到 termux-exec 的 so（可选，不影响主路径）")
-
-    print("\n产物：")
+    print("\njniLibs 内容：")
     for f in sorted(os.listdir(DEST)):
-        p = os.path.join(DEST, f)
-        print(f"  {f:<24} {os.path.getsize(p)} B")
+        print(f"  {f:<24} {os.path.getsize(os.path.join(DEST, f))} B")
 
 
 if __name__ == "__main__":

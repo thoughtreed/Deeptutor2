@@ -60,7 +60,7 @@ public class MainActivity extends Activity implements View.OnClickListener {
 
     private static final String TAG = "DeepTutorMobile";
     /** 与 build.gradle.kts / 构建脚本中的 versionName 保持一致。 */
-    static final String APP_VERSION = "1.1.2";
+    static final String APP_VERSION = "1.1.3";
 
     private static final String PREFS = "deeptutor_mobile";
     private static final String KEY_URL = "server_url";

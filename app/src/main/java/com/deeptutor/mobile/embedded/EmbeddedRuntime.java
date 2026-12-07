@@ -226,10 +226,12 @@ public final class EmbeddedRuntime {
             if (shim.isFile()) {
                 pb.environment().put("LD_PRELOAD", shim.getAbsolutePath());
             }
+            pb.environment().put("LD_LIBRARY_PATH", ldLibraryPath());
 
             cb.onLog("启动：" + String.join(" ", cmd), 0f);
             appendLog("准备启动 proot: " + cmd.get(0));
             appendLog("rootfs=" + rootfs.getAbsolutePath() + " 存在=" + rootfs.isDirectory());
+            appendLog("prepareLibs: " + prepareLibs().replace("\n", " | "));
             process = pb.start();
             appendLog("进程已创建，等待就绪…");
             pumpLog(process, cb);
@@ -272,6 +274,61 @@ public final class EmbeddedRuntime {
                 Log.w(TAG, "stop failed", t);
             }
         }
+    }
+
+    /** 放软链的目录：让 DT_NEEDED 里的 soname（如 libtalloc.so.2）能找到真实文件。 */
+    private static File libsDir() {
+        File dir = new File(appContext.getFilesDir(), "libs");
+        //noinspection ResultOfMethodCallIgnored
+        dir.mkdirs();
+        return dir;
+    }
+
+    /**
+     * 准备动态库搜索路径。
+     *
+     * libproot.so 依赖 libtalloc.so.2 与 libandroid-shmem.so。Android 只保证把
+     * lib*.so 解到 nativeLibraryDir，而 libtalloc 的真实文件名是 libtalloc.so.2.5.0、
+     * soname 是 libtalloc.so.2。所以：jniLibs 里以 libtalloc.so 打包，这里再建软链
+     * libtalloc.so.2 -> nativeLibraryDir/libtalloc.so。
+     */
+    static String prepareLibs() {
+        StringBuilder sb = new StringBuilder();
+        String nativeDir = appContext.getApplicationInfo().nativeLibraryDir;
+        File dir = libsDir();
+        String[][] links = {
+                {"libtalloc.so.2", "libtalloc.so"},
+                {"libandroid-shmem.so", "libandroid-shmem.so"},
+        };
+        for (String[] pair : links) {
+            File target = new File(nativeDir, pair[1]);
+            if (!target.isFile()) {
+                sb.append("缺少 ").append(pair[1]).append("\n");
+                continue;
+            }
+            File link = new File(dir, pair[0]);
+            try {
+                if (link.exists() || java.nio.file.Files.isSymbolicLink(link.toPath())) {
+                    //noinspection ResultOfMethodCallIgnored
+                    link.delete();
+                }
+                java.nio.file.Files.createSymbolicLink(link.toPath(), target.toPath());
+            } catch (Throwable t) {
+                try {
+                    java.nio.file.Files.copy(target.toPath(), link.toPath(),
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    sb.append("软链失败，已复制 ").append(pair[0]).append("\n");
+                } catch (Throwable t2) {
+                    sb.append("准备 ").append(pair[0]).append(" 失败: ").append(t2).append("\n");
+                }
+            }
+        }
+        return sb.toString();
+    }
+
+    private static String ldLibraryPath() {
+        String nativeDir = appContext.getApplicationInfo().nativeLibraryDir;
+        return nativeDir + ":" + libsDir().getAbsolutePath();
     }
 
     /** 读取日志末尾若干行（App 读自己的私有文件，不需要 root）。 */
@@ -331,13 +388,35 @@ public final class EmbeddedRuntime {
             sb.append("filesDir 可用空间: ")
               .append(files.getUsableSpace() / 1024 / 1024).append(" MB\n");
 
+            sb.append("\n--- 动态库准备 ---\n");
+            String prep = prepareLibs();
+            sb.append(prep.isEmpty() ? "软链就绪\n" : prep);
+            File libs = libsDir();
+            for (File f : libs.listFiles() == null ? new File[0] : libs.listFiles()) {
+                sb.append("  libs/").append(f.getName());
+                try {
+                    sb.append(" -> ").append(java.nio.file.Files.readSymbolicLink(f.toPath()));
+                } catch (Throwable ignored) {
+                }
+                sb.append('\n');
+            }
+            sb.append("LD_LIBRARY_PATH=").append(ldLibraryPath()).append('\n');
+
+            sb.append("\n--- nativeLibraryDir 内容 ---\n");
+            File[] natFiles = nat.listFiles();
+            if (natFiles != null) {
+                for (File f : natFiles) {
+                    sb.append("  ").append(f.getName()).append(" (").append(f.length()).append(" B)\n");
+                }
+            }
+
             sb.append("\n--- 试执行 proot --version ---\n");
             if (!proot.isFile()) {
                 sb.append("跳过：proot 文件不存在\n");
             } else {
                 ProcessBuilder pb = new ProcessBuilder(proot.getAbsolutePath(), "--version");
                 pb.redirectErrorStream(true);
-                pb.environment().put("LD_PRELOAD", shim.isFile() ? shim.getAbsolutePath() : "");
+                pb.environment().put("LD_LIBRARY_PATH", ldLibraryPath());
                 pb.environment().put("PROOT_LOADER", loader.isFile() ? loader.getAbsolutePath() : "");
                 pb.environment().put("PROOT_TMP_DIR", new File(files, "tmp").getAbsolutePath());
                 pb.environment().put("PROOT_NO_SECCOMP", "1");
