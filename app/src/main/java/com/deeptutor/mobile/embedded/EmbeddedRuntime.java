@@ -108,6 +108,8 @@ public final class EmbeddedRuntime {
         try {
             if (isExtracted()) {
                 cb.onLog("运行时已解压，跳过", 1f);
+                // 关键：必须回调 onReady()，否则 ensureInstalledAndStart 不会进入 start()
+                cb.onReady();
                 return;
             }
             if (!hasBundledRuntime()) {
@@ -151,6 +153,7 @@ public final class EmbeddedRuntime {
                 fos.write(("ok " + System.currentTimeMillis()).getBytes(StandardCharsets.UTF_8));
             }
             cb.onLog("解压完成", 1f);
+            cb.onReady();
         } catch (Throwable t) {
             Log.w(TAG, "install failed", t);
             cb.onError("解压失败：" + t);

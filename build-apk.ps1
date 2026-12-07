@@ -16,7 +16,7 @@
     最后尝试本脚本同级的 AndroidSdk 目录。
 
 .PARAMETER VersionName
-    versionName，默认 1.1.3。
+    versionName，默认 1.1.4。
 
 .PARAMETER VersionCode
     versionCode，默认 1。
@@ -27,8 +27,8 @@
 [CmdletBinding()]
 param(
     [string]$SdkRoot = "",
-    [string]$VersionName = "1.1.3",
-    [int]$VersionCode = 7,
+    [string]$VersionName = "1.1.4",
+    [int]$VersionCode = 8,
     [string]$OutDir = (Join-Path $PSScriptRoot "dist"),
     [string]$KeystorePass = "deeptutor-mobile"
 )
