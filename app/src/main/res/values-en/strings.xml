@@ -43,6 +43,8 @@
     <string name="embed_copy">Copy</string>
     <string name="embed_close">Close</string>
     <string name="embed_log_copied">Log copied — send it over</string>
+    <string name="embed_diag">Run environment self-check</string>
+    <string name="embed_diag_title">Self-check result</string>
 
     <string name="error_title">Cannot reach DeepTutor</string>
     <string name="error_retry">Retry</string>

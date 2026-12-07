@@ -228,7 +228,10 @@ public final class EmbeddedRuntime {
             }
 
             cb.onLog("启动：" + String.join(" ", cmd), 0f);
+            appendLog("准备启动 proot: " + cmd.get(0));
+            appendLog("rootfs=" + rootfs.getAbsolutePath() + " 存在=" + rootfs.isDirectory());
             process = pb.start();
+            appendLog("进程已创建，等待就绪…");
             pumpLog(process, cb);
             cb.onLog("进程已启动，等待 127.0.0.1:3782 就绪…", 0.6f);
 
@@ -248,6 +251,7 @@ public final class EmbeddedRuntime {
             cb.onError("等待就绪超时。进程仍在运行，但 3782 没起来，请查看日志");
         } catch (Throwable t) {
             Log.w(TAG, "start failed", t);
+            appendLog("启动异常: " + t.getClass().getSimpleName() + ": " + t.getMessage());
             cb.onError("启动失败：" + t);
         } finally {
             starting.set(false);
@@ -286,6 +290,84 @@ public final class EmbeddedRuntime {
         } catch (Throwable t) {
             return "读取日志失败：" + t;
         }
+    }
+
+    /** 把关键节点与错误追加进日志文件（否则启动失败时日志是空的，无法诊断）。 */
+    public static void appendLog(String message) {
+        try (OutputStreamWriter writer = new OutputStreamWriter(
+                new FileOutputStream(logFile(), true), StandardCharsets.UTF_8)) {
+            writer.write("[" + new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
+                    .format(new java.util.Date()) + "] " + message + "\n");
+            writer.flush();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * 自检：不依赖前台服务，直接在本进程里核对运行时与环境，并试着执行 proot。
+     * 这是唯一能在没有 adb 的手机上确认「到底是 exec 被拦、loader 缺失，还是路径不对」的手段。
+     */
+    public static String diagnostics() {
+        StringBuilder sb = new StringBuilder();
+        try {
+            File nat = new File(appContext.getApplicationInfo().nativeLibraryDir);
+            File files = appContext.getFilesDir();
+            sb.append("包内置运行时: ").append(hasBundledRuntime() ? "是" : "否").append('\n');
+            sb.append("已解压: ").append(isExtracted() ? "是" : "否").append('\n');
+            sb.append("nativeLibraryDir: ").append(nat.getAbsolutePath()).append('\n');
+
+            File proot = new File(nat, "libproot.so");
+            sb.append("libproot.so: 存在=").append(proot.isFile())
+              .append(" 大小=").append(proot.length())
+              .append(" 可执行=").append(proot.canExecute()).append('\n');
+            File loader = new File(nat, "libprootloader.so");
+            sb.append("libprootloader.so: 存在=").append(loader.isFile())
+              .append(" 大小=").append(loader.length()).append('\n');
+            File shim = new File(nat, "libtermuxexec.so");
+            sb.append("libtermuxexec.so: 存在=").append(shim.isFile())
+              .append(" 大小=").append(shim.length()).append('\n');
+            sb.append("start.sh: ").append(new File(rootfsDir(), "opt/deeptutor/start.sh").isFile())
+              .append('\n');
+            sb.append("filesDir 可用空间: ")
+              .append(files.getUsableSpace() / 1024 / 1024).append(" MB\n");
+
+            sb.append("\n--- 试执行 proot --version ---\n");
+            if (!proot.isFile()) {
+                sb.append("跳过：proot 文件不存在\n");
+            } else {
+                ProcessBuilder pb = new ProcessBuilder(proot.getAbsolutePath(), "--version");
+                pb.redirectErrorStream(true);
+                pb.environment().put("LD_PRELOAD", shim.isFile() ? shim.getAbsolutePath() : "");
+                pb.environment().put("PROOT_LOADER", loader.isFile() ? loader.getAbsolutePath() : "");
+                pb.environment().put("PROOT_TMP_DIR", new File(files, "tmp").getAbsolutePath());
+                pb.environment().put("PROOT_NO_SECCOMP", "1");
+                try {
+                    Process p = pb.start();
+                    StringBuilder out = new StringBuilder();
+                    try (BufferedReader r = new BufferedReader(
+                            new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
+                        String l;
+                        int n = 0;
+                        long deadline = System.currentTimeMillis() + 6000;
+                        while ((l = r.readLine()) != null && n++ < 20
+                                && System.currentTimeMillis() < deadline) {
+                            out.append(l).append('\n');
+                        }
+                    }
+                    boolean finished = p.waitFor(6, java.util.concurrent.TimeUnit.SECONDS);
+                    sb.append("退出码: ").append(finished ? String.valueOf(p.exitValue()) : "未结束(超时)")
+                      .append('\n');
+                    sb.append("输出:\n").append(out.length() == 0 ? "(空)\n" : out.toString());
+                } catch (Throwable t) {
+                    sb.append("启动失败: ").append(t.getClass().getSimpleName())
+                      .append(": ").append(t.getMessage()).append('\n');
+                }
+            }
+            appendLog("=== 自检 ===\n" + sb);
+        } catch (Throwable t) {
+            sb.append("\n自检本身出错: ").append(t);
+        }
+        return sb.toString();
     }
 
     // ------------------------------------------------------------------ 内部

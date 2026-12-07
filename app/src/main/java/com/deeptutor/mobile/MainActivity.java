@@ -60,7 +60,7 @@ public class MainActivity extends Activity implements View.OnClickListener {
 
     private static final String TAG = "DeepTutorMobile";
     /** 与 build.gradle.kts / 构建脚本中的 versionName 保持一致。 */
-    static final String APP_VERSION = "1.1.1";
+    static final String APP_VERSION = "1.1.2";
 
     private static final String PREFS = "deeptutor_mobile";
     private static final String KEY_URL = "server_url";
@@ -122,6 +122,7 @@ public class MainActivity extends Activity implements View.OnClickListener {
         findViewById(R.id.btnEmbedStart).setOnClickListener(this);
         findViewById(R.id.btnEmbedStop).setOnClickListener(this);
         findViewById(R.id.btnEmbedLog).setOnClickListener(this);
+        findViewById(R.id.btnEmbedDiag).setOnClickListener(this);
         EmbeddedRuntime.attach(this);
         renderEmbedStatus();
 
@@ -524,7 +525,37 @@ public class MainActivity extends Activity implements View.OnClickListener {
             stopEmbedded();
         } else if (id == R.id.btnEmbedLog) {
             showEmbedLog();
+        } else if (id == R.id.btnEmbedDiag) {
+            runEmbeddedDiagnostics();
         }
+    }
+
+    /** 环境自检：在本进程里直接试执行 proot，绕过服务与界面刷新，最快拿到真因。 */
+    private void runEmbeddedDiagnostics() {
+        toast("正在自检…");
+        io.execute(() -> {
+            final String report = EmbeddedRuntime.diagnostics();
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                new AlertDialog.Builder(this)
+                        .setTitle(getString(R.string.embed_diag_title))
+                        .setMessage(report)
+                        .setPositiveButton(getString(R.string.embed_copy), (d, w) -> {
+                            try {
+                                ClipboardManager cm =
+                                        (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                                if (cm != null) {
+                                    cm.setPrimaryClip(ClipData.newPlainText("deep-tutor-diag", report));
+                                    toast(getString(R.string.embed_log_copied));
+                                }
+                            } catch (Throwable t) {
+                                Log.w(TAG, "copy diag failed", t);
+                            }
+                        })
+                        .setNegativeButton(getString(R.string.embed_close), null)
+                        .show();
+            });
+        });
     }
 
     /** 把内置服务的日志直接显示出来：用户不必装 adb 也能把真实报错交给我。 */
@@ -578,7 +609,11 @@ public class MainActivity extends Activity implements View.OnClickListener {
 
     private void initEmbedded() {
         if (!EmbeddedRuntime.hasBundledRuntime()) {
-            toast(getString(R.string.embed_no_runtime));
+            if (EmbeddedRuntime.isExtracted()) {
+                toast(getString(R.string.embed_ready));
+            } else {
+                toast(getString(R.string.embed_no_runtime));
+            }
             return;
         }
         final TextView tv = findViewById(R.id.embedStatus);
@@ -628,7 +663,8 @@ public class MainActivity extends Activity implements View.OnClickListener {
     }
 
     private void startEmbedded() {
-        if (!EmbeddedRuntime.hasBundledRuntime()) {
+        // 允许"瘦包"（不带 assets）复用手机上已经解压好的运行时
+        if (!EmbeddedRuntime.hasBundledRuntime() && !EmbeddedRuntime.isExtracted()) {
             toast(getString(R.string.embed_no_runtime));
             return;
         }

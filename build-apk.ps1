@@ -16,7 +16,7 @@
     最后尝试本脚本同级的 AndroidSdk 目录。
 
 .PARAMETER VersionName
-    versionName，默认 1.1.1。
+    versionName，默认 1.1.2。
 
 .PARAMETER VersionCode
     versionCode，默认 1。
@@ -27,8 +27,8 @@
 [CmdletBinding()]
 param(
     [string]$SdkRoot = "",
-    [string]$VersionName = "1.1.1",
-    [int]$VersionCode = 5,
+    [string]$VersionName = "1.1.2",
+    [int]$VersionCode = 6,
     [string]$OutDir = (Join-Path $PSScriptRoot "dist"),
     [string]$KeystorePass = "deeptutor-mobile"
 )
@@ -185,6 +185,17 @@ $dex = Join-Path $dexDir "classes.dex"
 $zip = [System.IO.Compression.ZipFile]::Open($baseApk, "Update")
 try {
     [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $dex, "classes.dex", "Optimal") | Out-Null
+    # native 库：安装后会被解到 nativeLibraryDir 并带可执行位（内置运行时靠这个 exec proot）
+    $jniRoot = Join-Path $SrcMain "jniLibs"
+    if (Test-Path $jniRoot) {
+        foreach ($abi in Get-ChildItem $jniRoot -Directory) {
+            foreach ($so in Get-ChildItem $abi.FullName -File -Filter *.so) {
+                $entry = "lib/$($abi.Name)/$($so.Name)"
+                [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $so.FullName, $entry, "Optimal") | Out-Null
+                Write-Host "    + $entry ($([math]::Round($so.Length/1KB,1)) KB)"
+            }
+        }
+    }
 } finally {
     $zip.Dispose()
 }
