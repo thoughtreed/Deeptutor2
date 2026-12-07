@@ -17,6 +17,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: 还原签名密钥（固定密钥 → APK 才能覆盖升级，避免签名冲突）
+        env:
+          KS_B64: ${{ secrets.DEEPTUTOR_KEYSTORE_B64 }}
+        run: |
+          if [ -z "${KS_B64}" ]; then
+            echo "ERROR: 缺少仓库 secret DEEPTUTOR_KEYSTORE_B64，构建出来的包将无法覆盖安装"; exit 1
+          fi
+          mkdir -p keystore
+          printf '%s' "$KS_B64" | base64 -d > keystore/deeptutor-release.jks
+          ls -l keystore/deeptutor-release.jks
+          keytool -list -keystore keystore/deeptutor-release.jks -storepass deeptutor-mobile 2>/dev/null | grep -i "SHA-256" || true
+
       - name: 准备 QEMU（跑 arm64 容器）
         uses: docker/setup-qemu-action@v3
         with:
