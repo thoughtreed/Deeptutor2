@@ -184,7 +184,12 @@ public final class EmbeddedRuntime {
             File shim = new File(nativeDir, "libtermuxexec.so");
             File tmp = new File(appContext.getFilesDir(), "tmp");
             File rootfs = rootfsDir();
-            File loader = new File(appContext.getFilesDir(), "proot/loader");
+            // loader 优先用 nativeLibraryDir 里的 libprootloader.so：
+            // nativeLibraryDir 里的文件系统是允许 exec 的，rootfs 里不是（Android 10+ W^X）。
+            File loader = new File(nativeDir, "libprootloader.so");
+            if (!loader.isFile()) {
+                loader = new File(appContext.getFilesDir(), "proot/loader");
+            }
 
             List<String> cmd = new ArrayList<>();
             cmd.add(proot.getAbsolutePath());

@@ -45,7 +45,7 @@ jobs:
           PROOT_BIN=/tmp/proot TERMUX_EXEC_LIB=/tmp/libtermuxexec.so \
             bash deploy/single-apk/fetch-binaries.sh
 
-      - name: 获取 proot / termux-exec（方案 B：termux-packages 现场编译，慢）
+      - name: 获取 proot / termux-exec（默认：Termux 官方 apt deb，几秒）
         if: ${{ vars.PROOT_BIN_URL == '' }}
         run: bash deploy/single-apk/fetch-binaries.sh
 
