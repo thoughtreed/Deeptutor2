@@ -34,6 +34,7 @@
     <string name="embed_status_idle">Not started</string>
     <string name="embed_no_runtime">This build has no bundled runtime (use the CI single-APK build)</string>
     <string name="embed_installing">Extracting runtime…</string>
+    <string name="embed_starting">Starting built-in service… (first run 1–3 min)</string>
     <string name="embed_ready">Ready: use http://127.0.0.1:3782</string>
     <string name="embed_failed">Start failed: %1$s</string>
 

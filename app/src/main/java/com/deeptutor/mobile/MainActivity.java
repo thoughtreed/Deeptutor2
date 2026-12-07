@@ -60,7 +60,7 @@ public class MainActivity extends Activity implements View.OnClickListener {
 
     private static final String TAG = "DeepTutorMobile";
     /** 与 build.gradle.kts / 构建脚本中的 versionName 保持一致。 */
-    static final String APP_VERSION = "1.1.0";
+    static final String APP_VERSION = "1.1.1";
 
     private static final String PREFS = "deeptutor_mobile";
     private static final String KEY_URL = "server_url";
@@ -406,9 +406,24 @@ public class MainActivity extends Activity implements View.OnClickListener {
             urlInput.setText(baseUrl);
         }
         selfSignedCheck.setChecked(trustSelfSigned);
+        // 内置运行时若已存在但未解压，直接把页面滚到底部，让那张卡片可见（首启最容易漏掉）
+        final View scroll = setupScroll;
+        final boolean needsAttention = EmbeddedRuntime.hasBundledRuntime() && !EmbeddedRuntime.isExtracted();
+        if (needsAttention) {
+            scroll.post(() -> {
+                try {
+                    if (scroll instanceof android.widget.ScrollView) {
+                        ((android.widget.ScrollView) scroll).fullScroll(View.FOCUS_DOWN);
+                    }
+                } catch (Throwable ignored) {
+                }
+            });
+        }
+        startStatusTicker();
     }
 
     private void showWeb() {
+        stopStatusTicker();
         errorView.setVisibility(View.GONE);
         webView.setVisibility(View.VISIBLE);
         menuBtn.setVisibility(View.VISIBLE);
@@ -594,13 +609,37 @@ public class MainActivity extends Activity implements View.OnClickListener {
             TextView tv = findViewById(R.id.embedStatus);
             if (tv != null) {
                 tv.setTextColor(Color.parseColor("#E8B45A"));
-                tv.setText(getString(R.string.embed_installing));
+                tv.setText(EmbeddedRuntime.isExtracted()
+                        ? getString(R.string.embed_starting)
+                        : getString(R.string.embed_installing));
             }
+            startStatusTicker();
         } catch (Throwable t) {
             Log.w(TAG, "cannot start embedded service", t);
             toast(getString(R.string.embed_failed, String.valueOf(t.getMessage())));
         }
     }
+
+    /** 服务在后台更新状态，界面需要定时把静态字段拉回来显示（本工程无 LiveData/Flow）。 */
+    private void startStatusTicker() {
+        ui.removeCallbacks(statusTick);
+        ui.post(statusTick);
+    }
+
+    private void stopStatusTicker() {
+        ui.removeCallbacks(statusTick);
+    }
+
+    private final Runnable statusTick = new Runnable() {
+        @Override
+        public void run() {
+            if (isFinishing() || isDestroyed()) return;
+            if (setupScroll.getVisibility() == View.VISIBLE) {
+                renderEmbedStatus();
+            }
+            ui.postDelayed(this, 1000L);
+        }
+    };
 
     private void stopEmbedded() {
         try {
@@ -876,6 +915,7 @@ public class MainActivity extends Activity implements View.OnClickListener {
     @Override
     protected void onStop() {
         super.onStop();
+        stopStatusTicker();
         if (webView != null) webView.onPause();
     }
 
@@ -883,6 +923,7 @@ public class MainActivity extends Activity implements View.OnClickListener {
     protected void onStart() {
         super.onStart();
         if (webView != null) webView.onResume();
+        if (setupScroll.getVisibility() == View.VISIBLE) startStatusTicker();
     }
 
     @Override

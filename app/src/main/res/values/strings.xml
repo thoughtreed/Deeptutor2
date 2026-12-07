@@ -37,6 +37,7 @@
     <string name="embed_status_idle">未启动</string>
     <string name="embed_no_runtime">当前安装包未内置运行时（需要 CI 构建的单 APK 版本）</string>
     <string name="embed_installing">正在解压运行时…</string>
+    <string name="embed_starting">正在启动内置服务…（首次 1–3 分钟）</string>
     <string name="embed_ready">已就绪：服务地址填 http://127.0.0.1:3782</string>
     <string name="embed_failed">启动失败：%1$s</string>
 

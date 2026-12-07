@@ -49,8 +49,10 @@ public final class EmbeddedServerService extends Service {
         }
 
         startForegroundCompat("正在启动内置 DeepTutor");
-        state = "installing";
-        lastLine = "准备运行时…";
+        // 只有确实还没解压时才显示"解压中"，否则一上来就是"启动中"（之前一律设成 installing，
+        // 配合界面不刷新，会让用户误以为卡在解压）
+        state = EmbeddedRuntime.isExtracted() ? "starting" : "installing";
+        lastLine = state.equals("starting") ? "正在启动服务进程…" : "准备解压运行时…";
         new Thread(() -> EmbeddedRuntime.ensureInstalledAndStart(new EmbeddedRuntime.Callback() {
             @Override
             public void onLog(String line, float progress) {

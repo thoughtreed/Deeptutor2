@@ -12,8 +12,8 @@
 # =============================================================================
 set -euo pipefail
 
-VERSION_NAME="${1:-1.1.0}"
-VERSION_CODE="${2:-4}"
+VERSION_NAME="${1:-1.1.1}"
+VERSION_CODE="${2:-5}"
 SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 APP="$ROOT/app"
