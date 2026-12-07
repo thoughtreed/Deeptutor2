@@ -186,6 +186,33 @@ DeepTutor-Android/
   配合 `docs/04` 的手机本机部署使用。
 - **v1.0.0**：首个版本。
 
+## 6.2 单 APK（内置运行时）已构建成功
+
+方案 B 的产物已经由 GitHub Actions 打出并逐项验过，**不依赖 NAS、不依赖电脑、不装 Termux**。
+
+| 项 | 值 |
+|---|---|
+| 成品 | `dist/DeepTutor-Mobile-SINGLE-APK-v1.1.0.apk` |
+| 体积 | **309.9 MB**（325,004,135 字节） |
+| APK SHA-256 | `05FCE01323ACC3424181E278F69C0463EFE58E1BC16CBC4FDC793CF493F7E902` |
+| 内置 rootfs | Debian bookworm + Python 3.11 + Node 22 + `deeptutor[server,providers,web]` 1.7.5 |
+| rootfs tar.gz | 324,618,952 字节，sha256 `030bf0f8f19a10bf1ca66237a1e93360da529ab7152abd61bfd66e70a0c64a5d` |
+| 打包的二进制 | `lib/arm64-v8a/libproot.so`（295,928 B）、`libprootloader.so`（18,136 B）、`libtermuxexec.so` |
+| CI 记录 | [run 47721996941](https://github.com/thoughtreed/Deeptutor2/actions/runs/47721996941)（成功，6 分 37 秒） |
+
+**手机上的用法**（三步）：
+
+1. 侧载安装这个 APK（309.9 MB，允许"安装未知来源"）；
+2. 打开 App → 连接向导底部「内置运行时（实验性）」→ **初始化运行时**（解压 310 MB → 约 1.2–1.5 GB，1–3 分钟）；
+3. **启动内置服务**（前台服务，通知栏可见）→ 地址填 `http://127.0.0.1:3782`。
+
+**已验证**：CI 全链路（arm64 rootfs 构建 → Termux deb 取 proot/loader → APK 打包 → 签名 → 上传）成功；
+产物结构、rootfs 校验和三方一致、`libproot.so` 字节数与官方 deb 完全吻合、`extractNativeLibs=true`、
+`compileSdk=34`、签名 v1/v2/v3 全 true。
+
+**尚未验证**：真机运行。proot 在 `nativeLibraryDir` 能否 exec、loader 路径是否被正确采用、
+ptrace 是否被 ROM 拦截、内存峰值——只能在手机上用 `adb logcat -s DeepTutorEmbedded` 确认（风险清单见 `docs/10`）。
+
 ## 7. 许可与归属
 
 - 本客户端源码随 DeepTutor 生态以 **Apache-2.0** 提供；启动图标由 DeepTutor 官方
