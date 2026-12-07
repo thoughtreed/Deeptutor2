@@ -37,6 +37,12 @@
     <string name="embed_starting">Starting built-in service… (first run 1–3 min)</string>
     <string name="embed_ready">Ready: use http://127.0.0.1:3782</string>
     <string name="embed_failed">Start failed: %1$s</string>
+    <string name="embed_show_log">View startup log</string>
+    <string name="embed_log_empty">No log yet. Start the built-in service, then come back.</string>
+    <string name="embed_log_title">Built-in service log (last 200 lines)</string>
+    <string name="embed_copy">Copy</string>
+    <string name="embed_close">Close</string>
+    <string name="embed_log_copied">Log copied — send it over</string>
 
     <string name="error_title">Cannot reach DeepTutor</string>
     <string name="error_retry">Retry</string>

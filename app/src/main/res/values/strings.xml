@@ -40,6 +40,12 @@
     <string name="embed_starting">正在启动内置服务…（首次 1–3 分钟）</string>
     <string name="embed_ready">已就绪：服务地址填 http://127.0.0.1:3782</string>
     <string name="embed_failed">启动失败：%1$s</string>
+    <string name="embed_show_log">查看启动日志</string>
+    <string name="embed_log_empty">还没有日志。先点「启动内置服务」，等它跑一会儿再回来看。</string>
+    <string name="embed_log_title">内置服务日志（末尾 200 行）</string>
+    <string name="embed_copy">复制</string>
+    <string name="embed_close">关闭</string>
+    <string name="embed_log_copied">日志已复制，发给我即可</string>
 
     <!-- 错误页 -->
     <string name="error_title">无法连接到 DeepTutor</string>

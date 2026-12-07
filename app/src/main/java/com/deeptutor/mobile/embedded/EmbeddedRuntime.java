@@ -270,6 +270,24 @@ public final class EmbeddedRuntime {
         }
     }
 
+    /** 读取日志末尾若干行（App 读自己的私有文件，不需要 root）。 */
+    public static String tailLog(int maxLines) {
+        File file = logFile();
+        if (!file.isFile()) return "";
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8))) {
+            java.util.ArrayDeque<String> lines = new java.util.ArrayDeque<>();
+            String line;
+            while ((line = reader.readLine()) != null) {
+                lines.addLast(line);
+                while (lines.size() > maxLines) lines.removeFirst();
+            }
+            return String.join("\n", lines);
+        } catch (Throwable t) {
+            return "读取日志失败：" + t;
+        }
+    }
+
     // ------------------------------------------------------------------ 内部
 
     private static void pumpLog(Process p, Callback cb) {

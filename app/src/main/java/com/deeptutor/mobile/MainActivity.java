@@ -121,6 +121,7 @@ public class MainActivity extends Activity implements View.OnClickListener {
         findViewById(R.id.btnEmbedInit).setOnClickListener(this);
         findViewById(R.id.btnEmbedStart).setOnClickListener(this);
         findViewById(R.id.btnEmbedStop).setOnClickListener(this);
+        findViewById(R.id.btnEmbedLog).setOnClickListener(this);
         EmbeddedRuntime.attach(this);
         renderEmbedStatus();
 
@@ -521,7 +522,36 @@ public class MainActivity extends Activity implements View.OnClickListener {
             startEmbedded();
         } else if (id == R.id.btnEmbedStop) {
             stopEmbedded();
+        } else if (id == R.id.btnEmbedLog) {
+            showEmbedLog();
         }
+    }
+
+    /** 把内置服务的日志直接显示出来：用户不必装 adb 也能把真实报错交给我。 */
+    private void showEmbedLog() {
+        final String log = EmbeddedRuntime.tailLog(200);
+        if (TextUtils.isEmpty(log.trim())) {
+            toast(getString(R.string.embed_log_empty));
+            return;
+        }
+        final String stateLine = "state=" + EmbeddedServerService.state
+                + " / last=" + EmbeddedServerService.lastLine;
+        new AlertDialog.Builder(this)
+                .setTitle(getString(R.string.embed_log_title))
+                .setMessage(stateLine + "\n\n" + log)
+                .setPositiveButton(getString(R.string.embed_copy), (d, w) -> {
+                    try {
+                        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                        if (cm != null) {
+                            cm.setPrimaryClip(ClipData.newPlainText("deep-tutor-log", stateLine + "\n\n" + log));
+                            toast(getString(R.string.embed_log_copied));
+                        }
+                    } catch (Throwable t) {
+                        Log.w(TAG, "copy log failed", t);
+                    }
+                })
+                .setNegativeButton(getString(R.string.embed_close), null)
+                .show();
     }
 
     // ------------------------------------------------------ 内置运行时（方案 B）

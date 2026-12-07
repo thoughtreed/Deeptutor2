@@ -398,6 +398,15 @@
                     android:textSize="13sp" />
 
                 <TextView
+                    android:id="@+id/btnEmbedLog"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:padding="8dp"
+                    android:text="@string/embed_show_log"
+                    android:textColor="@color/brand_blue"
+                    android:textSize="13sp" />
+
+                <TextView
                     android:id="@+id/embedStatus"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
