@@ -48,6 +48,8 @@
     <string name="embed_log_copied">日志已复制，发给我即可</string>
     <string name="embed_diag">运行环境自检（不启动服务）</string>
     <string name="embed_diag_title">自检结果</string>
+    <string name="embed_install_kb">安装知识库模块（联网，约 300–800 MB）</string>
+    <string name="embed_kb_running">正在安装知识库模块，请保持前台…</string>
 
     <!-- 错误页 -->
     <string name="error_title">无法连接到 DeepTutor</string>

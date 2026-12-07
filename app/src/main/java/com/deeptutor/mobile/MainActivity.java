@@ -60,7 +60,7 @@ public class MainActivity extends Activity implements View.OnClickListener {
 
     private static final String TAG = "DeepTutorMobile";
     /** 与 build.gradle.kts / 构建脚本中的 versionName 保持一致。 */
-    static final String APP_VERSION = "1.1.4";
+    static final String APP_VERSION = "1.2.1";
 
     private static final String PREFS = "deeptutor_mobile";
     private static final String KEY_URL = "server_url";
@@ -123,6 +123,7 @@ public class MainActivity extends Activity implements View.OnClickListener {
         findViewById(R.id.btnEmbedStop).setOnClickListener(this);
         findViewById(R.id.btnEmbedLog).setOnClickListener(this);
         findViewById(R.id.btnEmbedDiag).setOnClickListener(this);
+        findViewById(R.id.btnEmbedExtras).setOnClickListener(this);
         EmbeddedRuntime.attach(this);
         renderEmbedStatus();
 
@@ -527,7 +528,54 @@ public class MainActivity extends Activity implements View.OnClickListener {
             showEmbedLog();
         } else if (id == R.id.btnEmbedDiag) {
             runEmbeddedDiagnostics();
+        } else if (id == R.id.btnEmbedExtras) {
+            installKnowledgeModule();
         }
+    }
+
+    /** 在 rootfs 里现场安装 knowledge 模块（当前包只带 server/providers/web）。 */
+    private void installKnowledgeModule() {
+        if (!EmbeddedRuntime.isExtracted()) {
+            toast(getString(R.string.embed_no_runtime));
+            return;
+        }
+        final TextView tv = findViewById(R.id.embedStatus);
+        if (tv != null) {
+            tv.setTextColor(Color.parseColor("#E8B45A"));
+            tv.setText(getString(R.string.embed_kb_running));
+        }
+        startStatusTicker();
+        toast(getString(R.string.embed_kb_running));
+        io.execute(() -> EmbeddedRuntime.installExtras("knowledge", new EmbeddedRuntime.Callback() {
+            @Override
+            public void onLog(String line, float progress) {
+                ui.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    TextView t = findViewById(R.id.embedStatus);
+                    if (t != null && line != null && !line.isEmpty()) t.setText(line);
+                });
+            }
+
+            @Override
+            public void onReady() {
+                ui.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    renderEmbedStatus();
+                });
+            }
+
+            @Override
+            public void onError(String message) {
+                ui.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    TextView t = findViewById(R.id.embedStatus);
+                    if (t != null) {
+                        t.setTextColor(Color.parseColor("#EE6B6B"));
+                        t.setText(getString(R.string.embed_failed, message));
+                    }
+                });
+            }
+        }));
     }
 
     /** 环境自检：在本进程里直接试执行 proot，绕过服务与界面刷新，最快拿到真因。 */

@@ -209,11 +209,8 @@ public final class EmbeddedRuntime {
             }
             cmd.add("-b");
             cmd.add(tmp.getAbsolutePath() + ":/tmp");
-            cmd.add("/usr/bin/env");
-            cmd.add("HOME=/root");
-            cmd.add("PATH=/opt/node/bin:/opt/deeptutor/bin:/usr/local/bin:/usr/bin:/bin");
-            cmd.add("LANG=C.UTF-8");
-            cmd.add("TERM=xterm-256color");
+            // 不要走 /usr/bin/env —— guest 的 env 若因解释器缺失而 execve 失败，
+            // proot 会直接报 ENOENT；环境变量交给 ProcessBuilder 设即可。
             cmd.add("/bin/bash");
             cmd.add("/opt/deeptutor/start.sh");
 
@@ -226,15 +223,18 @@ public final class EmbeddedRuntime {
             if (loader.isFile()) {
                 pb.environment().put("PROOT_LOADER", loader.getAbsolutePath());
             }
-            if (shim.isFile()) {
-                pb.environment().put("LD_PRELOAD", shim.getAbsolutePath());
-            }
             pb.environment().put("LD_LIBRARY_PATH", ldLibraryPath());
+            // guest 侧环境（proot 会把它们带进 rootfs）
+            pb.environment().put("HOME", "/root");
+            pb.environment().put("PATH", "/opt/node/bin:/opt/deeptutor/bin:/usr/local/bin:/usr/bin:/bin");
+            pb.environment().put("LANG", "C.UTF-8");
+            pb.environment().put("TERM", "xterm-256color");
 
             cb.onLog("启动：" + String.join(" ", cmd), 0f);
             appendLog("准备启动 proot: " + cmd.get(0));
             appendLog("rootfs=" + rootfs.getAbsolutePath() + " 存在=" + rootfs.isDirectory());
             appendLog("prepareLibs: " + prepareLibs().replace("\n", " | "));
+            appendLog("sitePatch: " + installSitePatch().replace("\n", " | "));
             process = pb.start();
             appendLog("进程已创建，等待就绪…");
             pumpLog(process, cb);
@@ -243,7 +243,12 @@ public final class EmbeddedRuntime {
             long deadline = System.currentTimeMillis() + READY_TIMEOUT_MS;
             while (System.currentTimeMillis() < deadline) {
                 if (!process.isAlive()) {
-                    cb.onError("进程提前退出（退出码 " + process.exitValue() + "），详见日志：" + logFile().getAbsolutePath());
+                    int code = process.exitValue();
+                    String tail = tailLog(8);
+                    appendLog("进程退出 code=" + code);
+                    String detail = tail == null || tail.trim().isEmpty()
+                            ? "（日志为空）" : "\n" + tail.trim();
+                    cb.onError("进程提前退出（退出码 " + code + "）" + detail);
                     return;
                 }
                 if (probeOnce()) {
@@ -332,6 +337,167 @@ public final class EmbeddedRuntime {
     private static String ldLibraryPath() {
         String nativeDir = appContext.getApplicationInfo().nativeLibraryDir;
         return nativeDir + ":" + libsDir().getAbsolutePath();
+    }
+
+    /**
+     * 向已解压的 rootfs 注入 sitecustomize.py。
+     *
+     * Android 对 /proc/<pid>/stat 有限制，psutil.Process().create_time() 会抛 AccessDenied，
+     * 而 DeepTutor 用它在 worker_identity.new_worker_id() 里拼 id，异常会直接让后端
+     * 启动失败（Backend exited with code 3）。这里做一次无害降级：拿不到就返回 0.0。
+     */
+    static String installSitePatch() {
+        StringBuilder sb = new StringBuilder();
+        String src = ""
+                + "# 由 DeepTutor Mobile 注入：Android 的 /proc 限制会让 psutil 抛 AccessDenied，\n"
+                + "# 导致 deeptutor 后端在 worker_identity 阶段启动失败。这里降级为 0.0。\n"
+                + "try:\n"
+                + "    import psutil\n"
+                + "    _dt_orig_create_time = psutil.Process.create_time\n"
+                + "    def _dt_safe_create_time(self, *args, **kwargs):\n"
+                + "        try:\n"
+                + "            return _dt_orig_create_time(self, *args, **kwargs)\n"
+                + "        except Exception:\n"
+                + "            return 0.0\n"
+                + "    psutil.Process.create_time = _dt_safe_create_time\n"
+                + "except Exception:\n"
+                + "    pass\n";
+        File lib = new File(rootfsDir(), "opt/deeptutor/lib");
+        File[] pyDirs = lib.listFiles((d, n) -> n.startsWith("python3"));
+        if (pyDirs == null || pyDirs.length == 0) {
+            return "未找到 python 目录，跳过 sitecustomize";
+        }
+        for (File py : pyDirs) {
+            File sp = new File(py, "site-packages");
+            if (!sp.isDirectory()) continue;
+            File target = new File(sp, "sitecustomize.py");
+            try (OutputStreamWriter w = new OutputStreamWriter(
+                    new FileOutputStream(target), StandardCharsets.UTF_8)) {
+                w.write(src);
+                w.flush();
+                sb.append("sitecustomize -> ").append(target.getPath()).append('\n');
+            } catch (Throwable t) {
+                sb.append("sitecustomize 写入失败: ").append(t).append('\n');
+            }
+
+            // 更可靠：直接改 deeptutor 自己那行（sitecustomize 是否被加载不受我们控制）
+            File wid = new File(sp,
+                    "deeptutor/runtime/coordination/worker_identity.py");
+            if (wid.isFile()) {
+                try {
+                    String code = new String(java.nio.file.Files.readAllBytes(wid.toPath()),
+                            StandardCharsets.UTF_8);
+                    if (code.contains("born = psutil.Process().create_time()")) {
+                        code = code.replace(
+                                "    born = psutil.Process().create_time()",
+                                "    try:\n"
+                              + "        born = psutil.Process().create_time()\n"
+                              + "    except Exception:\n"
+                              + "        born = 0.0");
+                        java.nio.file.Files.write(wid.toPath(),
+                                code.getBytes(StandardCharsets.UTF_8));
+                        sb.append("worker_identity.py 已打补丁\n");
+                    } else if (code.contains("born = 0.0")) {
+                        sb.append("worker_identity.py 已是补丁版\n");
+                    } else {
+                        sb.append("worker_identity.py 未匹配到目标行（上游可能改过）\n");
+                    }
+                } catch (Throwable t) {
+                    sb.append("worker_identity.py 打补丁失败: ").append(t).append('\n');
+                }
+            } else {
+                sb.append("未找到 worker_identity.py: ").append(wid.getPath()).append('\n');
+            }
+        }
+        return sb.toString();
+    }
+
+    /** 构造进入 rootfs 执行一条 shell 命令的 proot 参数（供安装扩展模块等场景复用）。 */
+    private static java.util.List<String> buildGuestCommand(String shellScript) throws Exception {
+        String nativeDir = appContext.getApplicationInfo().nativeLibraryDir;
+        File proot = new File(nativeDir, "libproot.so");
+        if (!proot.isFile()) throw new IllegalStateException("缺少 libproot.so");
+        File loader = new File(nativeDir, "libprootloader.so");
+        if (!loader.isFile()) {
+            File alt = new File(appContext.getFilesDir(), "proot/loader");
+            if (alt.isFile()) loader = alt;
+        }
+        File tmp = new File(appContext.getFilesDir(), "tmp");
+        //noinspection ResultOfMethodCallIgnored
+        tmp.mkdirs();
+
+        java.util.List<String> cmd = new java.util.ArrayList<>();
+        cmd.add(proot.getAbsolutePath());
+        cmd.add("--kill-on-exit");
+        cmd.add("--link2symlink");
+        cmd.add("-0");
+        cmd.add("-r");
+        cmd.add(rootfsDir().getAbsolutePath());
+        cmd.add("-w");
+        cmd.add("/root");
+        for (String bind : new String[]{"/dev", "/proc", "/sys"}) {
+            cmd.add("-b");
+            cmd.add(bind);
+        }
+        cmd.add("-b");
+        cmd.add(tmp.getAbsolutePath() + ":/tmp");
+        cmd.add("/bin/bash");
+        cmd.add("-c");
+        cmd.add(shellScript);
+        return cmd;
+    }
+
+    private static ProcessBuilder newGuestProcessBuilder(java.util.List<String> cmd) {
+        ProcessBuilder pb = new ProcessBuilder(cmd);
+        pb.redirectErrorStream(true);
+        pb.directory(appContext.getFilesDir());
+        File nativeDir = new File(appContext.getApplicationInfo().nativeLibraryDir);
+        File loader = new File(nativeDir, "libprootloader.so");
+        pb.environment().put("LD_LIBRARY_PATH", ldLibraryPath());
+        pb.environment().put("TMPDIR", new File(appContext.getFilesDir(), "tmp").getAbsolutePath());
+        pb.environment().put("PROOT_TMP_DIR", new File(appContext.getFilesDir(), "tmp").getAbsolutePath());
+        pb.environment().put("PROOT_NO_SECCOMP", "1");
+        if (loader.isFile()) pb.environment().put("PROOT_LOADER", loader.getAbsolutePath());
+        pb.environment().put("HOME", "/root");
+        pb.environment().put("PATH", "/opt/node/bin:/opt/deeptutor/bin:/usr/local/bin:/usr/bin:/bin");
+        pb.environment().put("LANG", "C.UTF-8");
+        pb.environment().put("TERM", "xterm-256color");
+        return pb;
+    }
+
+    /**
+     * 在 rootfs 里安装额外模块（当前安装包只带 server/providers/web）。
+     * 典型用法：extras="knowledge"，会自动 pip 安装并 module enable。
+     */
+    public static void installExtras(String extras, Callback cb) {
+        try {
+            stop();
+            installSitePatch();
+            String script = "export HOME=/root; "
+                    + "export PATH=/opt/node/bin:/opt/deeptutor/bin:/usr/local/bin:/usr/bin:/bin; "
+                    + "echo '=== pip install deeptutor[" + extras + "] ==='; "
+                    + "/opt/deeptutor/bin/python -m pip install --no-cache-dir -U 'deeptutor[" + extras + "]'; "
+                    + "echo '=== enabling modules ==='; "
+                    + "/opt/deeptutor/bin/deeptutor module enable " + extras.replace(",", " ") + " || true; "
+                    + "echo '=== done ==='";
+            java.util.List<String> cmd = buildGuestCommand(script);
+            appendLog("installExtras(" + extras + ") 开始");
+            ProcessBuilder pb = newGuestProcessBuilder(cmd);
+            Process p = pb.start();
+            pumpLog(p, cb);
+            boolean finished = p.waitFor(45, java.util.concurrent.TimeUnit.MINUTES);
+            int code = finished ? p.exitValue() : -1;
+            appendLog("installExtras 结束，exit=" + code);
+            if (finished && code == 0) {
+                cb.onLog("模块安装完成，请重新启动内置服务", 1f);
+                cb.onReady();
+            } else {
+                cb.onError("模块安装失败（exit=" + code + "），详见日志");
+            }
+        } catch (Throwable t) {
+            appendLog("installExtras 异常: " + t);
+            cb.onError("模块安装异常：" + t);
+        }
     }
 
     /** 读取日志末尾若干行（App 读自己的私有文件，不需要 root）。 */
@@ -440,6 +606,77 @@ public final class EmbeddedRuntime {
                     sb.append("退出码: ").append(finished ? String.valueOf(p.exitValue()) : "未结束(超时)")
                       .append('\n');
                     sb.append("输出:\n").append(out.length() == 0 ? "(空)\n" : out.toString());
+                } catch (Throwable t) {
+                    sb.append("启动失败: ").append(t.getClass().getSimpleName())
+                      .append(": ").append(t.getMessage()).append('\n');
+                }
+            }
+
+            // ---- rootfs 结构：usrmerge 的软链 + guest 解释器是否到位
+            sb.append("\n--- rootfs 关键路径 ---\n");
+            String[] probePaths = {
+                    "bin", "lib", "lib64", "sbin",
+                    "usr/bin/env", "bin/bash",
+                    "lib/ld-linux-aarch64.so.1",
+                    "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1",
+            };
+            for (String rel : probePaths) {
+                java.nio.file.Path path = new File(rootfsDir(), rel).toPath();
+                boolean isLink = java.nio.file.Files.isSymbolicLink(path);
+                boolean follows = java.nio.file.Files.exists(path);
+                boolean raw = java.nio.file.Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS);
+                sb.append("  ").append(rel)
+                  .append("  exists=").append(follows)
+                  .append("  lexists=").append(raw)
+                  .append("  symlink=").append(isLink);
+                if (isLink) {
+                    try {
+                        sb.append(" -> ").append(java.nio.file.Files.readSymbolicLink(path));
+                    } catch (Throwable ignored) {
+                    }
+                }
+                sb.append('\n');
+            }
+
+            // ---- 第二段：真跑一次 rootfs（验证 loader / 绑定挂载 / guest 二进制）
+            sb.append("\n--- 试执行 rootfs 里的 bash ---\n");
+            if (!loader.isFile()) {
+                sb.append("跳过：loader 不存在\n");
+            } else {
+                java.util.List<String> cmd = new java.util.ArrayList<>();
+                cmd.add(proot.getAbsolutePath());
+                cmd.add("-0");
+                cmd.add("-r");
+                cmd.add(rootfsDir().getAbsolutePath());
+                cmd.add("-w");
+                cmd.add("/");
+                cmd.add("-b");
+                cmd.add("/proc");
+                cmd.add("/bin/bash");
+                cmd.add("-c");
+                cmd.add("echo PROOT-OK; uname -a; ls / | head -5");
+                ProcessBuilder pb2 = new ProcessBuilder(cmd);
+                pb2.redirectErrorStream(true);
+                pb2.environment().put("LD_LIBRARY_PATH", ldLibraryPath());
+                pb2.environment().put("PROOT_LOADER", loader.getAbsolutePath());
+                pb2.environment().put("PROOT_TMP_DIR", new File(files, "tmp").getAbsolutePath());
+                pb2.environment().put("PROOT_NO_SECCOMP", "1");
+                sb.append("命令: proot -0 -r rootfs -w / -b /proc /bin/bash -c '…'\n");
+                try {
+                    Process p2 = pb2.start();
+                    StringBuilder out2 = new StringBuilder();
+                    try (BufferedReader r = new BufferedReader(
+                            new InputStreamReader(p2.getInputStream(), StandardCharsets.UTF_8))) {
+                        String l;
+                        int n = 0;
+                        while ((l = r.readLine()) != null && n++ < 40) {
+                            out2.append(l).append('\n');
+                        }
+                    }
+                    boolean fin2 = p2.waitFor(15, java.util.concurrent.TimeUnit.SECONDS);
+                    sb.append("退出码: ").append(fin2 ? String.valueOf(p2.exitValue()) : "未结束(超时)")
+                      .append('\n');
+                    sb.append("输出:\n").append(out2.length() == 0 ? "(空)\n" : out2.toString());
                 } catch (Throwable t) {
                     sb.append("启动失败: ").append(t.getClass().getSimpleName())
                       .append(": ").append(t.getMessage()).append('\n');

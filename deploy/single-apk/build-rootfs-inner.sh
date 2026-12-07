@@ -61,6 +61,44 @@ exec /opt/deeptutor/bin/deeptutor start --no-browser
 START
 chmod +x /opt/deeptutor/start.sh
 
+log "注入 sitecustomize.py（Android 的 /proc 限制会让 psutil 抛 AccessDenied）"
+cat > /opt/deeptutor/lib/python3.11/site-packages/sitecustomize.py <<'PATCH'
+# 由 DeepTutor Mobile 注入：Android 的 /proc 限制会让 psutil 抛 AccessDenied，
+# 导致 deeptutor 后端在 worker_identity 阶段启动失败（Backend exited with code 3）。
+try:
+    import psutil
+    _dt_orig_create_time = psutil.Process.create_time
+    def _dt_safe_create_time(self, *args, **kwargs):
+        try:
+            return _dt_orig_create_time(self, *args, **kwargs)
+        except Exception:
+            return 0.0
+    psutil.Process.create_time = _dt_safe_create_time
+except Exception:
+    pass
+PATCH
+
+log "直接给 worker_identity.py 打补丁（不依赖 sitecustomize 是否被加载）"
+WID=/opt/deeptutor/lib/python3.11/site-packages/deeptutor/runtime/coordination/worker_identity.py
+if [ -f "$WID" ]; then
+  python3 - "$WID" <<'PYWID'
+import sys, pathlib
+p = pathlib.Path(sys.argv[1])
+code = p.read_text(encoding="utf-8")
+old = "    born = psutil.Process().create_time()"
+new = ("    try:\n"
+       "        born = psutil.Process().create_time()\n"
+       "    except Exception:\n"
+       "        born = 0.0")
+if old in code:
+    p.write_text(code.replace(old, new), encoding="utf-8")
+    print("patched worker_identity.py")
+else:
+    print("worker_identity.py 未匹配（已打过补丁或上游改过）")
+PYWID
+else
+  echo "未找到 $WID"
+fi
 log "清理以压缩体积"
 apt-get clean
 rm -rf /var/lib/apt/lists/* /tmp/* /root/.cache
