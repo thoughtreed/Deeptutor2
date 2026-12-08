@@ -380,27 +380,34 @@ public final class EmbeddedRuntime {
                 sb.append("sitecustomize 写入失败: ").append(t).append('\n');
             }
 
-            // 更可靠：直接改 deeptutor 自己那行（sitecustomize 是否被加载不受我们控制）
-            File wid = new File(sp,
-                    "deeptutor/runtime/coordination/worker_identity.py");
+            // 更可靠：整函数重写（幂等，且能修复被旧版补丁改坏的文件）
+            File wid = new File(sp, "deeptutor/runtime/coordination/worker_identity.py");
             if (wid.isFile()) {
                 try {
                     String code = new String(java.nio.file.Files.readAllBytes(wid.toPath()),
                             StandardCharsets.UTF_8);
-                    if (code.contains("born = psutil.Process().create_time()")) {
-                        code = code.replace(
-                                "    born = psutil.Process().create_time()",
-                                "    try:\n"
-                              + "        born = psutil.Process().create_time()\n"
-                              + "    except Exception:\n"
-                              + "        born = 0.0");
-                        java.nio.file.Files.write(wid.toPath(),
-                                code.getBytes(StandardCharsets.UTF_8));
-                        sb.append("worker_identity.py 已打补丁\n");
-                    } else if (code.contains("born = 0.0")) {
-                        sb.append("worker_identity.py 已是补丁版\n");
+                    String canonical = ""
+                            + "def new_worker_id() -> str:\n"
+                            + "    # DT_MOBILE_PATCHED —— Android 的 /proc 限制会让 psutil 抛 AccessDenied\n"
+                            + "    try:\n"
+                            + "        born = psutil.Process().create_time()\n"
+                            + "    except Exception:\n"
+                            + "        born = 0.0\n"
+                            + "    return f\"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}:{born}\"\n";
+                    int start = code.indexOf("def new_worker_id(");
+                    int next = code.indexOf("\ndef owner_process_may_be_alive");
+                    if (start >= 0 && next > start) {
+                        String rebuilt = code.substring(0, start) + canonical + code.substring(next);
+                        if (!rebuilt.equals(code)) {
+                            java.nio.file.Files.write(wid.toPath(),
+                                    rebuilt.getBytes(StandardCharsets.UTF_8));
+                            sb.append("worker_identity.py 已重建（幂等修复）\n");
+                        } else {
+                            sb.append("worker_identity.py 已是最新补丁版\n");
+                        }
                     } else {
-                        sb.append("worker_identity.py 未匹配到目标行（上游可能改过）\n");
+                        sb.append("worker_identity.py 结构不符，跳过（start=")
+                          .append(start).append(", next=").append(next).append("）\n");
                     }
                 } catch (Throwable t) {
                     sb.append("worker_identity.py 打补丁失败: ").append(t).append('\n');
@@ -475,10 +482,14 @@ public final class EmbeddedRuntime {
             installSitePatch();
             String script = "export HOME=/root; "
                     + "export PATH=/opt/node/bin:/opt/deeptutor/bin:/usr/local/bin:/usr/bin:/bin; "
+                    + "echo '=== module list (before) ==='; "
+                    + "/opt/deeptutor/bin/deeptutor module list || true; "
                     + "echo '=== pip install deeptutor[" + extras + "] ==='; "
                     + "/opt/deeptutor/bin/python -m pip install --no-cache-dir -U 'deeptutor[" + extras + "]'; "
                     + "echo '=== enabling modules ==='; "
                     + "/opt/deeptutor/bin/deeptutor module enable " + extras.replace(",", " ") + " || true; "
+                    + "echo '=== module list (after) ==='; "
+                    + "/opt/deeptutor/bin/deeptutor module list || true; "
                     + "echo '=== done ==='";
             java.util.List<String> cmd = buildGuestCommand(script);
             appendLog("installExtras(" + extras + ") 开始");

@@ -10,8 +10,8 @@ android {
         applicationId = "com.deeptutor.mobile"
         minSdk = 29          // Android 10+：避开旧版存储权限分支，WebView 也更稳定
         targetSdk = 34
-        versionCode = 15
-        versionName = "1.2.1"
+        versionCode = 17
+        versionName = "1.3.0"
     }
 
     signingConfigs {
