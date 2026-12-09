@@ -78,7 +78,7 @@ cp deploy/single-apk/github-workflow.yml .github/workflows/build-single-apk.yml 
 # 产出 dist/DeepTutor-Mobile-v<ver>.apk，体积通常 300–700 MB
 
 # B. 装上并开日志
-adb install -r dist/DeepTutor-Mobile-v1.1.0.apk
+adb install -r dist/DeepTutor-Mobile-v1.3.4.apk
 adb logcat -c && adb logcat -s DeepTutorEmbedded DeepTutorEmbeddedSvc AndroidRuntime
 
 # C. App 里点「初始化运行时」→ 期望日志：开始解压 → 校验和 OK → 解压完成

@@ -1,6 +1,12 @@
 # 11 在你的安卓手机上使用单 APK（内置运行时）
 
-适用：`DeepTutor-Mobile-SINGLE-APK-v1.1.0.apk`（309.9 MB）。
+适用版本：
+
+| 包 | 大小 | 用途 |
+|---|---|---|
+| `DeepTutor-Mobile-SINGLE-APK-v1.3.0.apk` | 310 MB | **首次安装**（含内置 rootfs），或清除数据后重装 |
+| `DeepTutor-Mobile-THIN-v1.3.4.apk` | 411 KB | **日常升级**（不含 rootfs，复用已解压的运行时） |
+
 **不需要 NAS、不需要电脑常开、不需要 Termux。**
 
 ---
@@ -29,8 +35,11 @@
 点 **启动内置服务**。
 
 - 会起一个前台服务，通知栏出现「DeepTutor 内置服务」
-- App 会等 `127.0.0.1:3782` 就绪，**首次 1–3 分钟**（Python + Node 都要起）
+- App 会等 `127.0.0.1:3782` 就绪，**首次 1–5 分钟**（Python + Next.js 都要起）
 - 状态变绿并显示"服务已就绪"
+
+> **关于"等待就绪超时"**：从 v1.3.1 起等待上限是 **600 秒**。若仍超时但进程还活着，
+> 服务很可能只是起得慢——直接点 **保存并连接** 通常就能进（实测 3782 有时比日志提示晚 1–2 分钟才通）。
 
 然后在连接向导里填地址：
 
@@ -42,6 +51,39 @@ http://127.0.0.1:3782
 
 > 这是 `localhost` 唯一合法的场景——服务就在手机上。
 
+### 3.1 安装知识库模块（可选，但装了才能用知识库）
+
+内置 rootfs 默认只带 `server` / `providers` / `web` 三个模块。要建知识库，需要额外装：
+
+点 **「安装知识库模块（联网，约 300–800 MB）」** →
+
+```
+=== module list (before) ===
+=== pip install deeptutor[knowledge] ===
+=== enabling modules ===
+=== module list (after) ===        ← knowledge 应显示 installed/enabled/ready
+=== done ===
+```
+
+- 会自动先停掉内置服务（避免边跑边改 venv），装完提示"请重新启动内置服务"
+- v1.3.1 起会自动写入可用 DNS（`223.5.5.5 / 119.29.29.29 / 8.8.8.8`），否则 pip 会因解析失败卡住
+- 装完必须 **再点一次「启动内置服务」** 才会生效
+
+验证是否成功（电脑侧通过 `adb forward` 后）：
+
+```bash
+curl -s http://127.0.0.1:18001/api/modules | findstr knowledge
+# knowledge  installed=True enabled=True ready=True
+```
+
+模块的详细配置（模型、embedding、PageIndex）见 **`docs/12-知识库与模型配置.md`**。
+
+### 3.2 语音输入
+
+v1.3.4 起支持。点聊天输入框旁的麦克风 → 系统会弹「允许"DeepTutor"使用麦克风?」→ 允许即可。
+（v1.3.3 及更早会直接报 `Microphone permission denied.`，原因是 WebView 壳缺 `onPermissionRequest`。）
+
+
 ## 4. 让它别被系统杀掉（nubia / Obric UI 尤其重要）
 
 1. 系统设置 → 应用 → DeepTutor → 电池 → **不优化 / 允许后台活动**
@@ -50,34 +92,58 @@ http://127.0.0.1:3782
 
 不做的后果：息屏几分钟后服务被杀，App 回到前台会看到连接失败的错误页（数据不丢，重启服务即可）。
 
-## 5. 首次配置模型
+## 5. 首次配置模型（必做，否则问不出东西）
 
-服务起来后，在**手机浏览器**打开 `http://127.0.0.1:3782`（或直接在 App 里进），
-去 **Settings → Providers / Language models** 填一个模型 API（DeepSeek / OpenAI / 智谱等）。
+服务起来后，在 App 里进 **设置（Settings）→ Catalog / Providers**，或者在电脑上通过
+`adb forward tcp:18001 tcp:8001` 后用 API 写入（写法见 `docs/12` 第 3 节）。
 
-> 没有模型 = 界面能进但问不出东西。模型是云端调用的，手机只跑服务本体。
+两条实测可用的线路：
+
+| 服务 | 关键点 |
+|---|---|
+| **阿里云百炼 Token Plan 个人版** | Key 是 `sk-sp-` 开头；**必须**配专属 Base URL `https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1`，用通用 `dashscope` 地址会 401 |
+| **Kimi / Moonshot** | Base URL `https://api.moonshot.cn/v1`，binding 用内置的 `moonshot` |
+
+验证连接成功（电脑侧）：
+
+```bash
+curl -s -X POST -H "Content-Type: application/json" -d "{}" http://127.0.0.1:18001/api/system/test/llm
+# {"success":true,"message":"LLM connection successful","model":"qwen3.7-max",...}
+```
+
+> ⚠️ **重要限制**：百炼 Token Plan 与 Kimi **都没有 embedding 模型**。
+> 因此知识库只能用 `pageindex-oss` 引擎（无向量、只吃 PDF），向量检索（`llamaindex`）需要额外配一个
+> 带 embedding 的服务（如硅基流动）。详见 `docs/12`。
+
 
 ## 6. 出问题怎么查
 
-手机用 USB 连电脑、开启"USB 调试"，然后在电脑上：
+**先看 App 自带的日志**：连接向导 →「**查看启动日志**」→ 里面是内置服务的完整输出（后端 stderr 都在），
+可点「复制」。绝大多数问题在这一屏就能定位。
 
-```bash
-adb logcat -c
-adb logcat -s DeepTutorEmbedded DeepTutorEmbeddedSvc AndroidRuntime
+要更深入地查，用无线调试连电脑（不需要数据线，做法见 `docs/13`）：
+
+```powershell
+adb pair  <IP>:<配对端口> <配对码>      # 首次
+adb connect <IP>:<连接端口>
+adb forward tcp:13782 tcp:3782
+adb forward tcp:18001 tcp:8001
 ```
 
-再在 App 里点一次「启动内置服务」，把输出发我。对照 `docs/10` 的风险表：
+再对照 **`docs/14-真机排障记录.md`** 的症状表：
 
-| 日志特征 | 含义 |
-|---|---|
-| `EACCES` / `ENOEXEC` / `Permission denied` | R1：`libproot.so` 没拿到可执行权限 |
-| `cannot open loader` / `loader for pid` | R2：proot 找不到 loader |
-| `ptrace ... Operation not permitted` | R4：ROM 拦了 ptrace（较难绕过） |
-| 进程活着但 3782 连不上 | R6：Python 或 Node 崩了 → 看 `files/logs/embedded.log` |
-| 进程被杀 | R5：内存不足或被系统清理 |
+| 日志特征 | 含义 | 详见 |
+|---|---|---|
+| `EACCES` / `ENOEXEC` / `Permission denied` | `libproot.so` 没拿到可执行权限 | docs/14 §1 |
+| `cannot open loader` / `loader for pid` | proot 找不到 loader | docs/10 风险表 |
+| `ptrace ... Operation not permitted` | ROM 拦了 ptrace | docs/10 风险表 |
+| `libtalloc.so.2 not found` | 动态库软链失效（多见于覆盖升级后） | docs/14 §1 |
+| `Failed to resolve 'pypi.org'` | guest 内没有可用 DNS | docs/14 §2 |
+| `psutil.AccessDenied` / `/proc/stat PermissionError` | Android 的 /proc 限制 | docs/14 §4、§5 |
+| 进程活着但 3782 连不上 | Python 或 Node 崩了 / 起得慢 | docs/14 §3 |
 
 App 内的日志文件路径：`/data/data/com.deeptutor.mobile/files/logs/embedded.log`
-（需要 `run-as` 或 debuggable 包才能直接读；也可以让我把日志加一个"导出"按钮）。
+
 
 ## 7. 重置与卸载
 

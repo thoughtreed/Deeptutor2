@@ -1,5 +1,6 @@
 package com.deeptutor.mobile;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DownloadManager;
@@ -10,6 +11,7 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -27,6 +29,7 @@ import android.view.View;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.CookieManager;
 import android.webkit.DownloadListener;
+import android.webkit.PermissionRequest;
 import android.webkit.SslErrorHandler;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -60,7 +63,7 @@ public class MainActivity extends Activity implements View.OnClickListener {
 
     private static final String TAG = "DeepTutorMobile";
     /** 与 build.gradle.kts / 构建脚本中的 versionName 保持一致。 */
-    static final String APP_VERSION = "1.3.0";
+    static final String APP_VERSION = "1.3.4";
 
     private static final String PREFS = "deeptutor_mobile";
     private static final String KEY_URL = "server_url";
@@ -91,6 +94,8 @@ public class MainActivity extends Activity implements View.OnClickListener {
     private boolean trustSelfSigned;
     private boolean webVisible;
     private ValueCallback<Uri[]> pendingFileCallback;
+    private PermissionRequest pendingPermissionRequest;
+    private static final int REQ_MIC = 1002;
     private Uri pendingCameraUri;
     private long lastBackAt;
 
@@ -307,6 +312,35 @@ public class MainActivity extends Activity implements View.OnClickListener {
                 return false;
             }
         }
+
+        /**
+         * WebView 里的 getUserMedia（语音输入）默认被拒，会显示
+         * "Microphone permission denied."。这里按需申请运行时权限后再放行。
+         */
+        @Override
+        public void onPermissionRequest(final PermissionRequest request) {
+            runOnUiThread(() -> {
+                boolean needsAudio = false;
+                for (String resource : request.getResources()) {
+                    if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)) {
+                        needsAudio = true;
+                    }
+                }
+                if (needsAudio
+                        && checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                        != PackageManager.PERMISSION_GRANTED) {
+                    pendingPermissionRequest = request;
+                    requestPermissions(
+                            new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
+                    return;
+                }
+                try {
+                    request.grant(request.getResources());
+                } catch (Throwable t) {
+                    Log.w(TAG, "grant permission failed", t);
+                }
+            });
+        }
     }
 
     /** 拍照上传：网课作业最常见的就是拍一张纸。 */
@@ -334,6 +368,30 @@ public class MainActivity extends Activity implements View.OnClickListener {
             Log.w(TAG, "camera intent unavailable", t);
             return null;
         }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions,
+                                           int[] grantResults) {
+        if (requestCode == REQ_MIC) {
+            PermissionRequest pending = pendingPermissionRequest;
+            pendingPermissionRequest = null;
+            if (pending != null) {
+                boolean granted = grantResults.length > 0
+                        && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+                try {
+                    if (granted) {
+                        pending.grant(pending.getResources());
+                    } else {
+                        pending.deny();
+                    }
+                } catch (Throwable t) {
+                    Log.w(TAG, "resolve permission request failed", t);
+                }
+            }
+            return;
+        }
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
     }
 
     @Override

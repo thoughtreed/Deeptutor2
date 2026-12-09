@@ -40,7 +40,7 @@ public final class EmbeddedRuntime {
     public static final String ASSET_ROOTFS = "rootfs.tar.gz";
     public static final String ASSET_SHA256 = "rootfs.sha256";
     private static final String READY_URL = "http://127.0.0.1:3782/";
-    private static final long READY_TIMEOUT_MS = 240_000L;
+    private static final long READY_TIMEOUT_MS = 600_000L;
 
     public interface Callback {
         void onLog(String line, float progress);
@@ -235,6 +235,7 @@ public final class EmbeddedRuntime {
             appendLog("rootfs=" + rootfs.getAbsolutePath() + " 存在=" + rootfs.isDirectory());
             appendLog("prepareLibs: " + prepareLibs().replace("\n", " | "));
             appendLog("sitePatch: " + installSitePatch().replace("\n", " | "));
+            appendLog("network: " + prepareNetwork().replace("\n", " | "));
             process = pb.start();
             appendLog("进程已创建，等待就绪…");
             pumpLog(process, cb);
@@ -380,6 +381,75 @@ public final class EmbeddedRuntime {
                 sb.append("sitecustomize 写入失败: ").append(t).append('\n');
             }
 
+            // 最可靠：直接给 psutil 追加补丁（Android 拒绝读 /proc/stat，
+            // psutil.Process().create_time() 内部的 boot_time() 会 PermissionError）
+            File psutilInit = new File(sp, "psutil/__init__.py");
+            String psutilPatch = ""
+                    + "\n\n# DT_MOBILE_PATCH —— Android 拒绝读 /proc/stat，boot_time() 会抛\n"
+                    + "# PermissionError，连带 create_time() 一起失败，导致知识库索引中断。\n"
+                    + "try:\n"
+                    + "    _dt_orig_boot_time = boot_time\n"
+                    + "    def boot_time():\n"
+                    + "        try:\n"
+                    + "            return _dt_orig_boot_time()\n"
+                    + "        except Exception:\n"
+                    + "            return 0.0\n"
+                    + "    _dt_orig_create_time = Process.create_time\n"
+                    + "    def _dt_safe_create_time(self, *args, **kwargs):\n"
+                    + "        try:\n"
+                    + "            return _dt_orig_create_time(self, *args, **kwargs)\n"
+                    + "        except Exception:\n"
+                    + "            return 0.0\n"
+                    + "    Process.create_time = _dt_safe_create_time\n"
+                    + "except Exception:\n"
+                    + "    pass\n";
+            if (psutilInit.isFile()) {
+                try {
+                    String src2 = new String(java.nio.file.Files.readAllBytes(psutilInit.toPath()),
+                            StandardCharsets.UTF_8);
+                    if (!src2.contains("DT_MOBILE_PATCH")) {
+                        java.nio.file.Files.write(psutilInit.toPath(),
+                                (src2 + psutilPatch).getBytes(StandardCharsets.UTF_8));
+                        sb.append("psutil 已打补丁\n");
+                    } else {
+                        sb.append("psutil 已是补丁版\n");
+                    }
+                } catch (Throwable t) {
+                    sb.append("psutil 打补丁失败: ").append(t).append('\n');
+                }
+            } else {
+                sb.append("未找到 psutil/__init__.py\n");
+            }
+
+            // 同时补 _pslinux：create_time() 内部引用的是本模块的 boot_time
+            File psutilLinux = new File(sp, "psutil/_pslinux.py");
+            String linuxPatch = ""
+                    + "\n\n# DT_MOBILE_PATCH_LINUX —— /proc/stat 被 Android 拒绝\n"
+                    + "try:\n"
+                    + "    _dt_orig_boot_time_linux = boot_time\n"
+                    + "    def boot_time():\n"
+                    + "        try:\n"
+                    + "            return _dt_orig_boot_time_linux()\n"
+                    + "        except Exception:\n"
+                    + "            return 0.0\n"
+                    + "except Exception:\n"
+                    + "    pass\n";
+            if (psutilLinux.isFile()) {
+                try {
+                    String src3 = new String(java.nio.file.Files.readAllBytes(psutilLinux.toPath()),
+                            StandardCharsets.UTF_8);
+                    if (!src3.contains("DT_MOBILE_PATCH_LINUX")) {
+                        java.nio.file.Files.write(psutilLinux.toPath(),
+                                (src3 + linuxPatch).getBytes(StandardCharsets.UTF_8));
+                        sb.append("psutil/_pslinux 已打补丁\n");
+                    } else {
+                        sb.append("psutil/_pslinux 已是补丁版\n");
+                    }
+                } catch (Throwable t) {
+                    sb.append("psutil/_pslinux 打补丁失败: ").append(t).append('\n');
+                }
+            }
+
             // 更可靠：整函数重写（幂等，且能修复被旧版补丁改坏的文件）
             File wid = new File(sp, "deeptutor/runtime/coordination/worker_identity.py");
             if (wid.isFile()) {
@@ -455,6 +525,9 @@ public final class EmbeddedRuntime {
     }
 
     private static ProcessBuilder newGuestProcessBuilder(java.util.List<String> cmd) {
+        // 每次启动进程前都重建一次软链：App 更新后 nativeLibraryDir 会变，
+        // 旧的 libtalloc.so.2 软链会指向已不存在的路径，proot 直接 "CANNOT LINK"。
+        prepareLibs();
         ProcessBuilder pb = new ProcessBuilder(cmd);
         pb.redirectErrorStream(true);
         pb.directory(appContext.getFilesDir());
@@ -480,6 +553,7 @@ public final class EmbeddedRuntime {
         try {
             stop();
             installSitePatch();
+            prepareNetwork();
             String script = "export HOME=/root; "
                     + "export PATH=/opt/node/bin:/opt/deeptutor/bin:/usr/local/bin:/usr/bin:/bin; "
                     + "echo '=== module list (before) ==='; "
@@ -509,6 +583,35 @@ public final class EmbeddedRuntime {
             appendLog("installExtras 异常: " + t);
             cb.onError("模块安装异常：" + t);
         }
+    }
+
+    /** 写一份可用的 DNS：Android 没有 /etc/resolv.conf，rootfs 里那份是构建机留下的，手机上解析不了。 */
+    static String prepareNetwork() {
+        StringBuilder sb = new StringBuilder();
+        File etc = new File(rootfsDir(), "etc");
+        if (!etc.isDirectory()) return "rootfs 未解压，跳过 resolv.conf\n";
+        File resolv = new File(etc, "resolv.conf");
+        String content = "nameserver 223.5.5.5\n"
+                + "nameserver 119.29.29.29\n"
+                + "nameserver 8.8.8.8\n"
+                + "options timeout:2 attempts:2\n";
+        try {
+            boolean needWrite = true;
+            if (resolv.isFile()) {
+                String old = new String(java.nio.file.Files.readAllBytes(resolv.toPath()),
+                        StandardCharsets.UTF_8);
+                needWrite = !old.contains("223.5.5.5");
+            }
+            if (needWrite) {
+                java.nio.file.Files.write(resolv.toPath(), content.getBytes(StandardCharsets.UTF_8));
+                sb.append("已写入 resolv.conf\n");
+            } else {
+                sb.append("resolv.conf 已就绪\n");
+            }
+        } catch (Throwable t) {
+            sb.append("写 resolv.conf 失败: ").append(t).append('\n');
+        }
+        return sb.toString();
     }
 
     /** 读取日志末尾若干行（App 读自己的私有文件，不需要 root）。 */
