@@ -63,7 +63,7 @@ public class MainActivity extends Activity implements View.OnClickListener {
 
     private static final String TAG = "DeepTutorMobile";
     /** 与 build.gradle.kts / 构建脚本中的 versionName 保持一致。 */
-    static final String APP_VERSION = "1.3.4";
+    static final String APP_VERSION = "1.3.6";
 
     private static final String PREFS = "deeptutor_mobile";
     private static final String KEY_URL = "server_url";
@@ -102,6 +102,9 @@ public class MainActivity extends Activity implements View.OnClickListener {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // 必须在任何 WebView 实例化之前调用（布局里的 WebView 由 setContentView 创建），
+        // 否则 WebView 远程调试（CDP）不会生效。
+        WebView.setWebContentsDebuggingEnabled(true);
         setContentView(R.layout.activity_main);
 
         webView = findViewById(R.id.webview);
@@ -169,7 +172,7 @@ public class MainActivity extends Activity implements View.OnClickListener {
         s.setAllowContentAccess(true);
         s.setUserAgentString(s.getUserAgentString() + " DeepTutorAndroid/" + APP_VERSION);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
-            WebView.setWebContentsDebuggingEnabled(false);
+            // WebView 远程调试已在 onCreate 最开头开启（见上方说明）。
         }
 
         CookieManager.getInstance().setAcceptCookie(true);

@@ -33,7 +33,7 @@ Android 10+ 的 W^X 限制要求可执行文件位于 `nativeLibraryDir`，因�
 | 语音输入 | ✅ | v1.3.4 修复，系统授权框正常，`RECORD_AUDIO granted=true` |
 | 知识库模块 | ✅ | `knowledge: installed/enabled/ready = True`（App 内一键安装） |
 | 建库 + PDF 解析 + 索引 | ✅ | `pageindex-oss`，`version-1`，`doc_count=1`，中文无乱码 |
-| 聊天自动调用知识库 | ⚠️ | 需在聊天界面把库挂到会话（`preferences.knowledge_bases`），默认不挂 |
+| 聊天自动调用知识库 | ✅ | 界面「资源→知识库」挂载后，实测答出 PDF 内的 `PGP110` / `8001` |
 | 向量检索（LlamaIndex） | ❌ | 需要 embedding 服务；百炼 Token Plan 与 Kimi 都没有 embedding |
 
 ---
@@ -57,7 +57,7 @@ Android 10+ 的 W^X 限制要求可执行文件位于 `nativeLibraryDir`，因�
   想要向量检索需额外配硅基流动等 embedding 服务。
 - **百炼 Token Plan 必须用专属 Base URL**，否则 401：
   `https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1`
-- **聊天默认不挂知识库**：新会话的 `knowledge_bases` 为空数组，需要在界面上勾选。
+- **聊天默认不挂知识库**：新会话的 `knowledge_bases` 为空数组，需要在界面「资源 → 知识库」里勾选（`docs/12` §5 有实测步骤）。
 - **应用更新会换 `nativeLibraryDir`**：动态库软链需每次重建（v1.3.2 已修）。
 - **卸载或"清除数据"会删掉 rootfs**：必须重装 310 MB 完整包。
 - **不能降级安装**：新包 `versionCode` 必须 ≥ 已装版本。
@@ -118,7 +118,9 @@ gh run download <run-id> -n DeepTutor-Mobile-single-apk -D ./out
 | v1.3.1 | 18 | 写入可用 DNS；就绪等待 240s→600s |
 | v1.3.2 | 19 | 每次构造 guest 进程前重建动态库软链（修 `libtalloc.so.2`） |
 | v1.3.3 | 20 | 直接给 psutil 源码打补丁（修 `/proc/stat` 导致的索引失败） |
-| **v1.3.4** | **21** | **WebView 麦克风权限（`onPermissionRequest` + `RECORD_AUDIO`）** |
+| v1.3.4 | 21 | WebView 麦克风权限（`onPermissionRequest` + `RECORD_AUDIO`） |
+| v1.3.5 | 22 | 尝试开启 WebView 远程调试（CDP） |
+| **v1.3.6** | **23** | **修正 CDP 开关时机（须在 setContentView 之前），WebView 可被远程驱动** |
 
 ---
 

@@ -5,7 +5,7 @@
 | 包 | 大小 | 用途 |
 |---|---|---|
 | `DeepTutor-Mobile-SINGLE-APK-v1.3.0.apk` | 310 MB | **首次安装**（含内置 rootfs），或清除数据后重装 |
-| `DeepTutor-Mobile-THIN-v1.3.4.apk` | 411 KB | **日常升级**（不含 rootfs，复用已解压的运行时） |
+| `DeepTutor-Mobile-THIN-v1.3.6.apk` | 411 KB | **日常升级**（不含 rootfs，复用已解压的运行时） |
 
 **不需要 NAS、不需要电脑常开、不需要 Termux。**
 
@@ -82,6 +82,19 @@ curl -s http://127.0.0.1:18001/api/modules | findstr knowledge
 
 v1.3.4 起支持。点聊天输入框旁的麦克风 → 系统会弹「允许"DeepTutor"使用麦克风?」→ 允许即可。
 （v1.3.3 及更早会直接报 `Microphone permission denied.`，原因是 WebView 壳缺 `onPermissionRequest`。）
+
+### 3.3 把知识库挂到聊天（建好库之后）
+
+建好库不等于聊天会用。需要在聊天页把库挂到当前会话：
+
+1. 聊天页底部输入框左侧点 **`资源`**
+2. 面板里点 **`知识库`**（后面显示「默认」）
+3. 选中目标库（如 `kimi-kb2`）→ 关闭面板
+4. 输入框左侧数据库图标出现**橙色小点** = 已挂载
+
+实测效果：问「测试设备型号和后端端口」，回答会引用 `dt-report.pdf` 并给出 `PGP110` / `8001`。
+
+完整步骤与 API 交叉验证见 **`docs/12` 第 5 节**；用 CDP 脚本自动完成这几步见 **`docs/13` 第 8 节**。
 
 
 ## 4. 让它别被系统杀掉（nubia / Obric UI 尤其重要）
