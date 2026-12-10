@@ -46,7 +46,7 @@
     <string name="embed_diag">Run environment self-check</string>
     <string name="embed_diag_title">Self-check result</string>
     <string name="embed_install_kb">Install knowledge module (online, ~300–800 MB)</string>
-    <string name="embed_kb_running">Installing knowledge module, keep app in foreground…</string>
+    <string name="embed_kb_running">Installing modules (knowledge + voice), keep app in foreground…</string>
 
     <string name="error_title">Cannot reach DeepTutor</string>
     <string name="error_retry">Retry</string>

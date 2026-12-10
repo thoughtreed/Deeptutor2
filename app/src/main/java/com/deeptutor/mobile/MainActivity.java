@@ -607,7 +607,7 @@ public class MainActivity extends Activity implements View.OnClickListener {
         }
         startStatusTicker();
         toast(getString(R.string.embed_kb_running));
-        io.execute(() -> EmbeddedRuntime.installExtras("knowledge", new EmbeddedRuntime.Callback() {
+        io.execute(() -> EmbeddedRuntime.installExtras("knowledge,parsing,mastery,notebook,reading", new EmbeddedRuntime.Callback() {
             @Override
             public void onLog(String line, float progress) {
                 ui.post(() -> {

@@ -42,7 +42,7 @@ jobs:
             -v "$PWD/out:/out" \
             -v "$PWD/deploy/single-apk:/work:ro" \
             -e OUT=/out \
-            -e DEEPTUTOR_EXTRAS="${DEEPTUTOR_EXTRAS:-server,providers,web,knowledge}" \
+            -e DEEPTUTOR_EXTRAS="${DEEPTUTOR_EXTRAS:-server,providers,web,knowledge,parsing,mastery,notebook,reading}" \
             arm64v8/debian:bookworm \
             bash /work/build-rootfs-inner.sh
           ls -lh out/
@@ -84,7 +84,7 @@ jobs:
           ANDROID_SDK_ROOT: ${{ env.ANDROID_HOME }}
         run: |
           chmod +x deploy/single-apk/build-apk-linux.sh
-          bash deploy/single-apk/build-apk-linux.sh "${{ vars.APP_VERSION_NAME || '1.4.0' }}" "${{ vars.APP_VERSION_CODE || '24' }}"
+          bash deploy/single-apk/build-apk-linux.sh "${{ vars.APP_VERSION_NAME || '1.4.2' }}" "${{ vars.APP_VERSION_CODE || '26' }}"
 
       - name: 上传产物
         uses: actions/upload-artifact@v4
