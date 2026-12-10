@@ -34,7 +34,7 @@ Android 10+ 的 W^X 限制要求可执行文件位于 `nativeLibraryDir`，因�
 | 知识库模块 | ✅ | `knowledge: installed/enabled/ready = True`（App 内一键安装） |
 | 建库 + PDF 解析 + 索引 | ✅ | `pageindex-oss`，`version-1`，`doc_count=1`，中文无乱码 |
 | 聊天自动调用知识库 | ✅ | 界面「资源→知识库」挂载后，实测答出 PDF 内的 `PGP110` / `8001` |
-| 向量检索（LlamaIndex） | ❌ | 需要 embedding 服务；百炼 Token Plan 与 Kimi 都没有 embedding |
+| 向量检索（LlamaIndex） | ✅ | 硅基流动 `BAAI/bge-m3`（1024d）+ BM25 混合；`vec-kb` 实测引用文档作答 |
 
 ---
 
@@ -53,8 +53,8 @@ Android 10+ 的 W^X 限制要求可执行文件位于 `nativeLibraryDir`，因�
 
 ## 4. 已知限制（别踩）
 
-- **百炼 Token Plan / Kimi 都没有 embedding** → 知识库只能用 `pageindex-oss`（无向量、仅 PDF）。
-  想要向量检索需额外配硅基流动等 embedding 服务。
+- **百炼 Token Plan / Kimi 都没有 embedding** → 不配 embedding 时知识库只能用 `pageindex-oss`（无向量、仅 PDF）；
+  配一个硅基流动 key（`BAAI/bge-m3`，有免费额度）即可解锁 `llamaindex` 向量检索与任意格式。
 - **百炼 Token Plan 必须用专属 Base URL**，否则 401：
   `https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1`
 - **聊天默认不挂知识库**：新会话的 `knowledge_bases` 为空数组，需要在界面「资源 → 知识库」里勾选（`docs/12` §5 有实测步骤）。
