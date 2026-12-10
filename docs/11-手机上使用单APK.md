@@ -4,8 +4,8 @@
 
 | 包 | 大小 | 用途 |
 |---|---|---|
-| `DeepTutor-Mobile-SINGLE-APK-v1.3.0.apk` | 310 MB | **首次安装**（含内置 rootfs），或清除数据后重装 |
-| `DeepTutor-Mobile-THIN-v1.3.6.apk` | 411 KB | **日常升级**（不含 rootfs，复用已解压的运行时） |
+| `DeepTutor-Mobile-SINGLE-APK-v1.4.2.apk` | **542 MB** | **推荐：一步到位**。内置 `server/providers/web/knowledge/parsing/mastery/notebook/reading`，装完即有知识库 + 向量检索 + 语音，**不需要再点安装扩展模块** |
+| `DeepTutor-Mobile-THIN-v1.4.1.apk` | 411 KB | 日常升级（不含 rootfs，复用已解压的运行时） |
 
 **不需要 NAS、不需要电脑常开、不需要 Termux。**
 
@@ -51,11 +51,12 @@ http://127.0.0.1:3782
 
 > 这是 `localhost` 唯一合法的场景——服务就在手机上。
 
-### 3.1 安装知识库模块（可选，但装了才能用知识库）
+### 3.1 安装知识库/语音模块（仅 v1.4.2 之前的包需要）
 
-内置 rootfs 默认只带 `server` / `providers` / `web` 三个模块。要建知识库，需要额外装：
+> **v1.4.2 起不需要这一步**：`knowledge`、`parsing`、`mastery`、`notebook`、`reading` 已全部打进 rootfs。
+> 只有用旧包（v1.4.0 及更早）或瘦包时，才需要点下面这个按钮补齐。
 
-点 **「安装知识库模块（联网，约 300–800 MB）」** →
+点 **「安装扩展模块：知识库 + 语音（联网，约 600 MB–1 GB）」** →
 
 ```
 === module list (before) ===

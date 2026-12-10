@@ -30,7 +30,7 @@ Android 10+ 的 W^X 限制要求可执行文件位于 `nativeLibraryDir`，因�
 | 单 APK 内置运行时 | ✅ | proot 退出码 0，`PROOT-OK`；rootfs 链接结构正确 |
 | 服务启动（8001 + 3782） | ✅ | 冷启动 1–5 分钟；`3782` 返回 200（`<title>DeepTutor</title>`） |
 | 聊天 | ✅ | 阿里 Token Plan `qwen3.7-max`：14 秒 / 3 次工具调用；Kimi `k3.1-pro` 也可用 |
-| 语音输入 | ✅ | v1.3.4 修复，系统授权框正常，`RECORD_AUDIO granted=true` |
+| 语音输入 | ✅ | v1.3.4 修权限；v1.4.2 起模块内置，`POST /api/voice/stt` 返回真实转写 |
 | 知识库模块 | ✅ | `knowledge: installed/enabled/ready = True`（App 内一键安装） |
 | 建库 + PDF 解析 + 索引 | ✅ | `pageindex-oss`，`version-1`，`doc_count=1`，中文无乱码 |
 | 聊天自动调用知识库 | ✅ | 界面「资源→知识库」挂载后，实测答出 PDF 内的 `PGP110` / `8001` |
@@ -40,12 +40,12 @@ Android 10+ 的 W^X 限制要求可执行文件位于 `nativeLibraryDir`，因�
 
 ## 3. 快速开始（方案 B）
 
-1. 安装 **310 MB 的完整包**（首次必须；之后升级用 411 KB 的瘦包即可）
+1. 安装 **542 MB 的完整包 v1.4.2**（首次必须；之后升级用 411 KB 的瘦包即可）
 2. 打开 App → 连接向导下滑 → 「内置运行时」卡片 → **初始化运行时**（解压约 1.2–1.5 GB，1–3 分钟）
 3. 点 **启动内置服务**，等状态变绿（首次 1–5 分钟）
 4. 地址填 `http://127.0.0.1:3782` → **保存并连接**
 5. 在 Settings → Catalog 配置模型（详见 `docs/12`）
-6. 想用知识库：点 **安装知识库模块** → 装完重新启动服务
+6. 知识库/语音：v1.4.2 已内置，无需额外安装；直接把知识库挂到聊天即可
 
 详细步骤见 **[docs/11-手机上使用单APK.md](docs/11-手机上使用单APK.md)**。
 
@@ -120,6 +120,9 @@ gh run download <run-id> -n DeepTutor-Mobile-single-apk -D ./out
 | v1.3.3 | 20 | 直接给 psutil 源码打补丁（修 `/proc/stat` 导致的索引失败） |
 | v1.3.4 | 21 | WebView 麦克风权限（`onPermissionRequest` + `RECORD_AUDIO`） |
 | v1.3.5 | 22 | 尝试开启 WebView 远程调试（CDP） |
+| v1.4.0 | 24 | 单 APK 内置 knowledge（541 MB） |
+| v1.4.1 | 25 | 修语音 404：安装集合扩到 knowledge,parsing,mastery,notebook,reading |
+| **v1.4.2** | **26** | **完整单 APK（542 MB）：8 个模块全内置，装完即有知识库+向量检索+语音** |
 | **v1.3.6** | **23** | **修正 CDP 开关时机（须在 setContentView 之前），WebView 可被远程驱动** |
 
 ---
